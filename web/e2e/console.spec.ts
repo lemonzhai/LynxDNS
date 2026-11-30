@@ -6,26 +6,29 @@ import {join,resolve} from 'node:path';
 import net from 'node:net';
 import dgram from 'node:dgram';
 import http from 'node:http';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomInt} from 'node:crypto';
 const admin=randomBytes(16).toString('hex');const observer=randomBytes(16).toString('hex');
 let dir:string,binary:string,config:string,url:string,port:number,dnsPort:number,upstream:dgram.Socket,server:ChildProcess,stderr='';
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 async function free(){return new Promise<number>((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const port=(s.address() as net.AddressInfo).port;s.close(()=>resolve(port));})})}
 async function freeDNS(){
- // Bind UDP first: on Windows, TCP may repeatedly assign UDP-only reserved ports.
+ // A range auto-assigned by one protocol can be reserved by the other on Windows.
+ // Probe independently chosen candidates while holding the UDP socket open.
  for(let attempt=0;attempt<32;attempt++){
+  const port=randomInt(18000,49000);
   const socket=dgram.createSocket('udp4');
-  const port=await new Promise<number>((resolve,reject)=>{
-   socket.once('error',reject);
-   socket.bind(0,'127.0.0.1',()=>resolve(socket.address().port));
+  const udp=await new Promise<boolean>(resolve=>{
+   socket.once('error',()=>resolve(false));
+   socket.bind(port,'127.0.0.1',()=>resolve(true));
   });
   try{
-   const available=await new Promise<boolean>(resolve=>{
+   if(!udp)continue;
+   const tcp=await new Promise<boolean>(resolve=>{
     const server=net.createServer();
     server.once('error',()=>resolve(false));
     server.listen(port,'127.0.0.1',()=>server.close(()=>resolve(true)));
    });
-   if(available)return port;
+   if(tcp)return port;
   }finally{await new Promise<void>(resolve=>socket.close(resolve))}
  }
  throw new Error('Could not find a port available for both TCP and UDP');
