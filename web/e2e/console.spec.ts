@@ -12,15 +12,21 @@ let dir:string,binary:string,config:string,url:string,port:number,dnsPort:number
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 async function free(){return new Promise<number>((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const port=(s.address() as net.AddressInfo).port;s.close(()=>resolve(port));})})}
 async function freeDNS(){
- // DNS binds both transports; Windows can reserve a port only on UDP.
+ // Bind UDP first: on Windows, TCP may repeatedly assign UDP-only reserved ports.
  for(let attempt=0;attempt<32;attempt++){
-  const port=await free();
-  const available=await new Promise<boolean>(resolve=>{
-   const socket=dgram.createSocket('udp4');
-   socket.once('error',()=>socket.close(()=>resolve(false)));
-   socket.bind(port,'127.0.0.1',()=>socket.close(()=>resolve(true)));
+  const socket=dgram.createSocket('udp4');
+  const port=await new Promise<number>((resolve,reject)=>{
+   socket.once('error',reject);
+   socket.bind(0,'127.0.0.1',()=>resolve(socket.address().port));
   });
-  if(available)return port;
+  try{
+   const available=await new Promise<boolean>(resolve=>{
+    const server=net.createServer();
+    server.once('error',()=>resolve(false));
+    server.listen(port,'127.0.0.1',()=>server.close(()=>resolve(true)));
+   });
+   if(available)return port;
+  }finally{await new Promise<void>(resolve=>socket.close(resolve))}
  }
  throw new Error('Could not find a port available for both TCP and UDP');
 }
