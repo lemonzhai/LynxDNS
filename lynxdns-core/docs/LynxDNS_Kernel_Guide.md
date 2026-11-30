@@ -1,10 +1,6 @@
 # LynxDNS 内核说明文档
 
-> **版本**: v1.1  
-> **模块**: lynxdns-core  
-> **语言**: Go 1.26+  
-> **目标读者**: luci-app-lynxdns 前端开发团队  
-> **更新说明**: 回归测试后更新，修复 30 个问题  
+> Go 工具链版本以 `lynxdns-core/go.mod` 为准。这里说明内核模块；用户安装请看[仓库 README](../../README.md)。
 
 ---
 
@@ -255,55 +251,20 @@ lynxdns-core/
 
 ## 四、编译与部署
 
-### 4.1 编译
+### 4.1 构建并启动
 
-```bash
-# 本地编译
-go build -o lynxdns ./cmd/lynxdns
+参见[运行与开发指南](../../docs/running-and-development.md)：先构建 `web/`，再编译 Go 二进制，并以隔离的本地配置启动。如果只编译 Go，DNS 内核可以运行，但不会包含未构建的控制台静态资源。OpenWrt 持久化配置默认为 `/etc/lynxdns/config.yaml`；仓库[示例配置](../configs/config.yaml)面向路由器，不能原样当作 Windows 开发配置。
 
-# 交叉编译（OpenWrt ARM64）
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o lynxdns-arm64 ./cmd/lynxdns
+### 4.2 检查
 
-# 交叉编译（OpenWrt MIPS）
-CGO_ENABLED=0 GOOS=linux GOARCH=mipsle go build -o lynxdns-mipsle ./cmd/lynxdns
+从 Go 模块目录执行：
+
+```sh
+go test ./...
+go vet ./...
 ```
 
-### 4.2 运行
-
-```bash
-# 使用默认配置
-./lynxdns -config /etc/lynxdns/config.yaml
-
-# 查看版本
-./lynxdns -version
-```
-
-### 4.3 配置文件
-
-默认路径: `/etc/lynxdns/config.yaml`
-
-详见 `configs/config.yaml` 示例配置。
-
----
-
-## 五、测试
-
-```bash
-# 运行所有测试
-go test ./... -v
-
-# 运行指定模块测试
-go test ./internal/config/ -v
-go test ./internal/rules/ -v
-go test ./internal/cache/ -v
-go test ./internal/log/ -v
-```
-
-当前测试覆盖:
-- config: 7 个测试（加载/保存/热更新/回调/YAML序列化）
-- log: 5 个测试（级别/过滤/订阅/输出）
-- rules: 17 个测试（精确/后缀/通配/正则/关键词/优先级/CRUD）
-- cache: 11 个测试（读写/过期/Lazy/淘汰/统计/分页/大小写）
+`-version` 显示内核版本，`-check-config` 校验 YAML 而不写回。服务启动后，使用相同配置路径运行 `-check-health` 检测 DNS UDP/TCP、内部 API 和控制台。
 
 ---
 
@@ -312,9 +273,9 @@ go test ./internal/log/ -v
 ### 6.1 API 通讯方式
 
 前端通过 HTTP RESTful API 与内核交互：
-- 基础地址: `http://127.0.0.1:9090/api/v1`
+- 基础地址: `http://127.0.0.1:5335/api/v1`
 - 认证: `Authorization: Bearer <secret>`
-- 实时数据: WebSocket `ws://127.0.0.1:9090/api/v1/stream/*`
+- 实时数据: WebSocket `ws://127.0.0.1:5335/api/v1/stream/*`
 
 ### 6.2 快速上手
 
