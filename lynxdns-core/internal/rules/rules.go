@@ -1,11 +1,15 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"golang.org/x/net/idna"
+	"github.com/miekg/dns"
 )
 
 type RuleType string
@@ -43,17 +47,18 @@ type Rule struct {
 }
 
 type MatchResult struct {
-	Matched     bool
-	RuleType    RuleType
-	Target      string
-	RuleID      string
-	RuleDomain  string
+	Matched    bool
+	RuleType   RuleType
+	Target     string
+	RuleID     string
+	RuleDomain string
 }
 
 type Engine struct {
-	mu    sync.RWMutex
-	rules []*Rule
-	nextID int
+	mu       sync.RWMutex
+	rules    []*Rule
+	nextID   int
+	filePath string
 }
 
 func NewEngine() *Engine {
@@ -74,7 +79,7 @@ func boolVal(b *bool) bool {
 
 func (e *Engine) Add(rtype RuleType, domain string, target string, enabled bool) (*Rule, error) {
 	r := &Rule{
-		ID:        fmt.Sprintf("rule_%03d", e.nextID),
+
 		Type:      rtype,
 		Domain:    domain,
 		Target:    target,
@@ -88,38 +93,61 @@ func (e *Engine) Add(rtype RuleType, domain string, target string, enabled bool)
 	}
 
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, old := range e.rules {
+		if old.Type == r.Type && old.Domain == r.Domain {
+			return nil, ErrDuplicate
+		}
+	}
+	r.ID = fmt.Sprintf("rule_%03d", e.nextID)
 	e.rules = append(e.rules, r)
 	e.nextID++
-	e.mu.Unlock()
+	if err := e.persistLocked(); err != nil {
+		e.rules = e.rules[:len(e.rules)-1]
+		e.nextID--
+		return nil, err
+	}
 
-	return r, nil
+	return clone(r), nil
 }
 
 func (e *Engine) Update(id string, rtype RuleType, domain string, target string, enabled *bool) (*Rule, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	for _, r := range e.rules {
-		if r.ID == id {
-			if domain != "" {
-				r.Domain = domain
-			}
-			if target != "" {
-				r.Target = target
-			}
-			if rtype != "" {
-				r.Type = rtype
-			}
-			if enabled != nil {
-				r.Enabled = enabled
-			}
-			r.UpdatedAt = time.Now().UTC()
-
-			if err := r.compile(); err != nil {
-				return nil, err
-			}
-			return r, nil
+	for i, old := range e.rules {
+		if old.ID != id {
+			continue
 		}
+		r := clone(old)
+		if domain != "" {
+			r.Domain = domain
+		}
+		if target != "" {
+			r.Target = target
+		}
+		if rtype != "" {
+			r.Type = rtype
+		}
+		if enabled != nil {
+			r.Enabled = boolPtr(*enabled)
+		}
+		r.UpdatedAt = time.Now().UTC()
+		if err := r.compile(); err != nil {
+			return nil, err
+		}
+		for _, other := range e.rules {
+			if other.ID != id && other.Type == r.Type && other.Domain == r.Domain {
+				return nil, ErrDuplicate
+			}
+		}
+		previous := e.rules[i]
+		e.rules[i] = r
+		if err := e.persistLocked(); err != nil {
+			e.rules[i] = previous
+			return nil, err
+		}
+		return clone(r), nil
 	}
 
 	return nil, fmt.Errorf("rule not found: %s", id)
@@ -131,7 +159,12 @@ func (e *Engine) Delete(id string) error {
 
 	for i, r := range e.rules {
 		if r.ID == id {
+			old := append([]*Rule(nil), e.rules...)
 			e.rules = append(e.rules[:i], e.rules[i+1:]...)
+			if err := e.persistLocked(); err != nil {
+				e.rules = old
+				return err
+			}
 			return nil
 		}
 	}
@@ -145,7 +178,7 @@ func (e *Engine) Get(id string) (*Rule, bool) {
 
 	for _, r := range e.rules {
 		if r.ID == id {
-			return r, true
+			return clone(r), true
 		}
 	}
 	return nil, false
@@ -163,7 +196,7 @@ func (e *Engine) List(rtype RuleType, enabledOnly bool) []*Rule {
 		if enabledOnly && !boolVal(r.Enabled) {
 			continue
 		}
-		result = append(result, r)
+		result = append(result, clone(r))
 	}
 	return result
 }
@@ -191,7 +224,12 @@ func (e *Engine) Reorder(ids []string) error {
 		}
 	}
 
+	old := e.rules
 	e.rules = newRules
+	if err := e.persistLocked(); err != nil {
+		e.rules = old
+		return err
+	}
 	return nil
 }
 
@@ -218,7 +256,30 @@ func (e *Engine) Match(domain string) *MatchResult {
 }
 
 func (r *Rule) compile() error {
+	switch r.Type {
+	case TypeRemote, TypeDomestic, TypeBlock:
+	case TypeRedirect:
+		if net.ParseIP(r.Target) == nil {
+			return fmt.Errorf("redirect target must be an IP address")
+		}
+	default:
+		return fmt.Errorf("unknown rule type: %s", r.Type)
+	}
+	r.Domain = strings.TrimSpace(r.Domain)
+	if !strings.HasPrefix(r.Domain,"regexp:") && !strings.HasPrefix(r.Domain,"keyword:") {
+		prefix := ""; domain := strings.TrimSuffix(r.Domain,".")
+		if strings.HasPrefix(domain,"*.") { prefix="*."; domain=domain[2:] } else if strings.HasPrefix(domain,".") { prefix="."; domain=domain[1:] }
+		ascii,err := idna.Lookup.ToASCII(domain); if err != nil { return fmt.Errorf("invalid international domain: %w",err) }
+		if _,ok := dns.IsDomainName(ascii); !ok || ascii == "" { return fmt.Errorf("invalid domain") }
+		r.Domain = prefix + strings.ToLower(ascii)
+	}
+	if r.Domain == "" {
+		return fmt.Errorf("domain is required")
+	}
 	d := r.Domain
+	r.regex = nil
+	r.suffix = ""
+	r.keyword = ""
 
 	switch {
 	case strings.HasPrefix(d, "regexp:"):
@@ -232,15 +293,15 @@ func (r *Rule) compile() error {
 
 	case strings.HasPrefix(d, "keyword:"):
 		r.matchMode = MatchKeyword
-		r.keyword = strings.TrimPrefix(d, "keyword:")
+		r.keyword = strings.ToLower(strings.TrimPrefix(d, "keyword:"))
 
 	case strings.HasPrefix(d, "*."):
 		r.matchMode = MatchWildcard
-		r.suffix = d[1:]
+		r.suffix = strings.ToLower(d[1:])
 
 	case strings.HasPrefix(d, "."):
 		r.matchMode = MatchSuffix
-		r.suffix = d
+		r.suffix = strings.ToLower(d)
 
 	default:
 		r.matchMode = MatchExact
@@ -250,7 +311,8 @@ func (r *Rule) compile() error {
 }
 
 func (r *Rule) match(domain string) bool {
-	domain = strings.ToLower(domain)
+	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+	if ascii,err := idna.Lookup.ToASCII(domain); err == nil { domain = ascii }
 	target := strings.ToLower(r.Domain)
 
 	switch r.matchMode {
@@ -292,4 +354,14 @@ func (e *Engine) LoadFromConfig(rules []struct {
 		}
 	}
 	return nil
+}
+
+var ErrDuplicate = errors.New("rule already exists")
+
+func clone(r *Rule) *Rule {
+	cp := *r
+	if r.Enabled != nil {
+		cp.Enabled = boolPtr(*r.Enabled)
+	}
+	return &cp
 }

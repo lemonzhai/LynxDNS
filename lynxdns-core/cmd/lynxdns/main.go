@@ -1,39 +1,45 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/miekg/dns"
+	"github.com/lynxdns/lynxdns-core/internal/api"
 	xcache "github.com/lynxdns/lynxdns-core/internal/cache"
 	xclient "github.com/lynxdns/lynxdns-core/internal/client"
 	"github.com/lynxdns/lynxdns-core/internal/config"
-	xlog "github.com/lynxdns/lynxdns-core/internal/log"
 	"github.com/lynxdns/lynxdns-core/internal/geodata"
+	xlog "github.com/lynxdns/lynxdns-core/internal/log"
+	"github.com/lynxdns/lynxdns-core/internal/programupdate"
 	"github.com/lynxdns/lynxdns-core/internal/resolver"
 	"github.com/lynxdns/lynxdns-core/internal/rules"
 	xserver "github.com/lynxdns/lynxdns-core/internal/server"
-	"github.com/lynxdns/lynxdns-core/internal/api"
 	"github.com/lynxdns/lynxdns-core/internal/updater"
+	"github.com/miekg/dns"
 )
 
 var (
-	version    = "1.0.3"
-	buildTime  = ""
-	goVersion  = ""
-	buildOS    = ""
-	buildArch  = ""
-	configPath = flag.String("config", "/etc/lynxdns/config.yaml", "path to config file")
+	version     = "1.0.4"
+	buildTime   = ""
+	goVersion   = ""
+	buildOS     = ""
+	buildArch   = ""
+	configPath  = flag.String("config", "/etc/lynxdns/config.yaml", "path to config file")
 	showVersion = flag.Bool("version", false, "show version")
 )
 
@@ -80,7 +86,82 @@ func parseTZOffset(tz string) *int {
 }
 
 func main() {
+	setPassword := flag.Bool("console-set-password", false, "set the Web administrator password using one line on stdin; restart to revoke sessions")
+	observerPassword := flag.Bool("console-set-observer-password", false, "set the optional read-only console password using stdin")
+	checkHealth := flag.Bool("check-health", false, "verify the running build, console and DNS listeners")
+	checkConfig := flag.Bool("check-config", false, "validate configuration without writing")
+	platformSettings := flag.String("platform-settings", "", "read or edit offline platform settings (get/set/fill-dns)")
+	updateRun := flag.String("update-run", "", "internal platform update worker")
+	updateRecover := flag.Bool("update-recover", false, "recover interrupted upgrade before starting the service")
+	updateRollback := flag.Bool("update-rollback", false, "schedule a local rollback")
+	updateStatus := flag.Bool("update-status", false, "show last platform update job")
 	flag.Parse()
+	executable, _ := os.Executable()
+	updates := programupdate.Service{Dir: filepath.Join(filepath.Dir(*configPath), "updates"), Config: *configPath, Executable: executable, Current: version}
+	if *updateRun != "" {
+		if err := updates.Run(*updateRun); err != nil {
+			cliFail(err)
+		}
+		return
+	}
+	if *updateRecover {
+		if filepath.Clean(executable) == "/etc/lynxdns/updates/restore" && filepath.Clean(*configPath) == "/etc/lynxdns/config.yaml" {
+			updates.Executable = "/etc/lynxdns/lynxdns"
+		}
+		if err := updates.Recover(); err != nil {
+			cliFail(err)
+		}
+		return
+	}
+	if *updateRollback {
+		id := make([]byte, 16)
+		if _, err := rand.Read(id); err != nil {
+			cliFail(err)
+		}
+		if _, err := updates.Start(hex.EncodeToString(id), "rollback", "", ""); err != nil {
+			cliFail(err)
+		}
+		return
+	}
+	if *updateStatus {
+		j, err := updates.Latest()
+		if err != nil {
+			cliFail(err)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(j)
+		return
+	}
+	if *setPassword || *observerPassword {
+		sc := bufio.NewScanner(io.LimitReader(os.Stdin, 1024))
+		if !sc.Scan() {
+			cliFail(fmt.Errorf("enter a password on stdin"))
+		}
+		if err := api.SaveConsoleCredential(filepath.Join(filepath.Dir(*configPath), "console"), sc.Text(), *observerPassword); err != nil {
+			cliFail(err)
+		}
+		return
+	}
+	if *checkHealth {
+		if !programupdate.CheckHealth(*configPath, version, buildTime) {
+			cliFail(fmt.Errorf("LynxDNS API, console or DNS is not ready"))
+		}
+		return
+	}
+	if *checkConfig {
+		if _, err := os.Stat(*configPath); err != nil {
+			cliFail(err)
+		}
+		if _, err := config.ReadValidated(*configPath); err != nil {
+			cliFail(err)
+		}
+		return
+	}
+	if *platformSettings != "" {
+		if err := offlineSettings(*platformSettings, *configPath, os.Stdin); err != nil {
+			cliFail(err)
+		}
+		return
+	}
 
 	if *showVersion {
 		fmt.Printf("LynxDNS v%s\n", version)
@@ -92,7 +173,8 @@ func main() {
 
 	cfgMgr := config.NewManager(*configPath)
 	if err := cfgMgr.Load(); err != nil {
-		xlog.Warn("failed to load config file: %v (using defaults)", err)
+		xlog.Error("failed to load config file: %v", err)
+		os.Exit(1)
 	}
 
 	cfg := cfgMgr.Get()
@@ -118,6 +200,10 @@ func main() {
 	dnsCache := xcache.New(cfg.Advanced.Cache.Size, cfg.Advanced.Cache.Lazy)
 
 	ruleEngine := rules.NewEngine()
+	if err := ruleEngine.OpenStore(filepath.Join(filepath.Dir(*configPath), "rules.json")); err != nil {
+		xlog.Error("failed to load rules: %v", err)
+		os.Exit(1)
+	}
 
 	geoMgr := geodata.NewManager(cfg.Geo.DataDir)
 	if err := geoMgr.LoadAll(); err != nil {
@@ -154,8 +240,14 @@ func main() {
 		)
 	})
 
+	metrics := api.NewMetrics()
 	dnsSrv := xserver.New(cfg.Server.ListenAddr, cfg.Server.ListenPort, func(msg *dns.Msg, proto string, clientAddr net.Addr) *dns.Msg {
-		return res.Resolve(msg, clientAddr.String())
+		var sample resolver.ResolutionSample
+		result := res.ResolveMeasured(msg, clientAddr.String(), &sample)
+		if sample.Recorded {
+			metrics.Record(time.Now(), sample.Elapsed, result != nil && (result.Rcode == dns.RcodeSuccess || result.Rcode == dns.RcodeNameError), sample.Timeout, sample.Cached)
+		}
+		return result
 	})
 
 	if cfg.Server.Enabled {
@@ -187,15 +279,41 @@ func main() {
 	var apiSrv *api.Server
 	apiSrv = api.NewServer(cfgMgr, res, ruleEngine, geoMgr, dnsCache, dnsClient, geoUpdater, version, nil)
 
+	apiSrv.SetBuildInfo(bt, gv, bos, barch)
+	webSrv := api.NewWebServer(apiSrv, filepath.Join(filepath.Dir(*configPath), "console"), metrics)
+	webSrv.SetUpdates(updates)
+	apiSrv.SetUpdateGuard(updates.Active)
+	apiSrv.SetDNSRunning(dnsSrv.IsRunning)
+	apiSrv.SetWebRunning(webSrv.IsRunning)
+	apiSrv.SetWebBridgeRunning(webSrv.IsBridgeRunning)
+	apiSrv.SetWebListenIP(webSrv.ListenIP)
+	launchWeb := func(c config.WebConfig) {
+		var err error
+		if c.Interface == "" {
+			err = webSrv.Start(c)
+		} else {
+			err = webSrv.StartManaged(c)
+		}
+		if err != nil {
+			xlog.Warn("console unavailable: %v", err)
+		}
+		if err := webSrv.StartLuCIBridge(os.Getenv("LYNXDNS_LUCI_BRIDGE_SOCKET"), c); err != nil {
+			xlog.Warn("LuCI console entry unavailable: %v", err)
+		}
+	}
 	apiSrv.SetRestartFunc(func() {
 		xlog.Info("performing graceful restart via API request")
 		geoUpdater.Stop()
 		dnsSrv.Stop()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		webSrv.Stop(ctx)
 		apiSrv.Stop(ctx)
 		cancel()
 
-		cfgMgr.Load()
+		if err := cfgMgr.Load(); err != nil {
+			xlog.Error("restart config load failed: %v", err)
+			return
+		}
 		cfg := cfgMgr.Get()
 		xlog.SetLevel(xlog.ParseLevel(cfg.Log.Level))
 
@@ -214,8 +332,11 @@ func main() {
 
 		res.UpdateConfig(cfg)
 
+		dnsSrv.Configure(cfg.Server.ListenAddr, cfg.Server.ListenPort)
 		if cfg.Server.Enabled {
-			dnsSrv.Start()
+			if err := dnsSrv.Start(); err != nil {
+				xlog.Error("DNS restart failed: %v", err)
+			}
 		}
 		geoUpdater.Reconfigure(
 			cfg.Geo.AutoUpdate,
@@ -227,8 +348,12 @@ func main() {
 			cfg.Geo.AdFilterURL,
 			cfg.Geo.AdFilterBackupURL,
 		)
-		apiSrv.Start(cfg.API.Addr, cfg.API.Port)
+		if err := apiSrv.Start(cfg.API.Addr, cfg.API.Port); err != nil {
+			xlog.Error("API restart failed: %v", err)
+			return
+		}
 
+		launchWeb(cfg.Web)
 		xlog.Info("LynxDNS restarted successfully")
 	})
 	if err := apiSrv.Start(cfg.API.Addr, cfg.API.Port); err != nil {
@@ -236,6 +361,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	launchWeb(cfg.Web)
 	xlog.Info("LynxDNS started successfully")
 	xlog.Info("  DNS: %s:%d (UDP/TCP)", cfg.Server.ListenAddr, cfg.Server.ListenPort)
 	xlog.Info("  API: %s:%d", cfg.API.Addr, cfg.API.Port)
@@ -251,8 +377,71 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	webSrv.Stop(ctx)
 	apiSrv.Stop(ctx)
 
 	xlog.Info("LynxDNS stopped")
 	xlog.Close()
+}
+
+func cliFail(err error) { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+
+func offlineSettings(mode, path string, input io.Reader) error {
+	if mode == "fill-dns" {
+		return config.FillEmptyDNS(path)
+	}
+	m := config.NewManager(path)
+	c, err := config.ReadValidated(path)
+	if err != nil {
+		return err
+	}
+	switch mode {
+	case "get":
+		c.API.Secret = ""
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"server": c.Server, "api": c.API, "web": c.Web,
+			"console_password_state": api.ConsolePasswordState(filepath.Join(filepath.Dir(path), "console"))})
+	case "set":
+		var patch struct {
+			Server *config.ServerConfig `json:"server"`
+			API    *struct {
+				Addr string `json:"addr"`
+				Port int    `json:"port"`
+			} `json:"api"`
+			Web     *config.WebConfig `json:"web"`
+			WebPort *int              `json:"web_port"`
+		}
+		dec := json.NewDecoder(io.LimitReader(input, 32768))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&patch); err != nil {
+			return err
+		}
+		groups := map[string]any{}
+		if patch.Server != nil {
+			groups["server"] = patch.Server
+		}
+		if patch.API != nil {
+			groups["api"] = map[string]any{"addr": patch.API.Addr, "port": patch.API.Port}
+		}
+		if web := patch.Web; web != nil {
+			// An explicit listener replacement can clear HTTPS. Include empty and false
+			// values so the YAML merge can clear TLS and reverse proxy settings.
+			groups["web"] = map[string]any{"addr": web.Addr, "interface": web.Interface, "port": web.Port,
+				"tls_cert": web.TLSCert, "tls_key": web.TLSKey, "proxy_https": web.ProxyHTTPS, "fixed_listener": web.FixedListener}
+		}
+		if patch.WebPort != nil {
+			if patch.Web != nil {
+				return fmt.Errorf("specify web or web_port, not both")
+			}
+			groups["web"] = map[string]any{"port": *patch.WebPort}
+		}
+		if len(groups) == 0 {
+			return fmt.Errorf("no platform settings")
+		}
+		if err := m.Load(); err != nil {
+			return err
+		}
+		return m.Update(groups)
+	default:
+		return fmt.Errorf("platform-settings must be get, set or fill-dns")
+	}
 }

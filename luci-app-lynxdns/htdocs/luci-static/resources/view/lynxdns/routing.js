@@ -1,35 +1,19 @@
 'use strict';
 'require view';
+'require view.lynxdns.ui as app';
 'require ui';
 
 var apiBase;
 var geositeRemoteList, geositeDomesticList, geositeAdFilterList, geoipRemoteList;
 
 function apiCall(method, path, data) {
-	return new Promise(function(resolve) {
-		var xhr = new XMLHttpRequest();
-		xhr.open(method, apiBase + path, true);
-		if (data) xhr.setRequestHeader('Content-Type', 'application/json');
-		xhr.onreadystatechange = function() {
-			if (xhr.readyState === 4) {
-				try { resolve(JSON.parse(xhr.responseText || '{}')); }
-				catch (e) { resolve({ code: 500, message: '解析错误' }); }
-			}
-		};
-		xhr.send(data ? JSON.stringify(data) : null);
-	});
+	return app.request(apiBase, method, path, data);
 }
 
 function apiGet(p) { return apiCall('GET', p, null); }
 function apiPatch(p, d) { return apiCall('PATCH', p, d); }
 
-function showToast(msg) {
-	var existing = document.querySelectorAll('.lynxdns-toast');
-	existing.forEach(function(el) { el.remove(); });
-	var t = E('div', { 'class': 'lynxdns-toast' }, msg);
-	document.body.appendChild(t);
-	setTimeout(function() { if (t.parentNode) t.remove(); }, 2500);
-}
+function showToast(msg) { app.toast(msg); }
 
 function fieldRow(label, content) {
 	return E('div', { 'class': 'cbi-value' }, [
@@ -40,7 +24,7 @@ function fieldRow(label, content) {
 
 function createTagList(items, suggestions, placeholder) {
 	var container = E('div', { 'class': 'routing-list-container', 'style': 'margin-bottom:5px' });
-	var list = items || [];
+	var list = Array.isArray(items) ? items : [];
 
 	function renderItem(tag) {
 		var row = E('div', { 'style': 'display:flex;margin-bottom:4px;gap:4px;align-items:center' }, [
@@ -50,11 +34,12 @@ function createTagList(items, suggestions, placeholder) {
 			}),
 			E('button', {
 				'class': 'cbi-button cbi-button-remove',
-				'type': 'button', 'style': 'min-width:30px',
-				'click': function() { row.parentNode.removeChild(row); }
-			}, 'x')
+				'type': 'button', 'aria-label': '删除此项', 'style': 'min-width:30px',
+				'click': function() { row.remove(); addBtn.focus(); }
+			}, '×')
 		]);
-		container.appendChild(row);
+		container.insertBefore(row, addBtn || null);
+		if (addBtn) row.querySelector('input').focus();
 	}
 
 	list.forEach(renderItem);
@@ -106,26 +91,15 @@ return view.extend({
 	},
 
 	render: function(data) {
-		if (!document.querySelector('link[href*="lynxdns.css"]')) {
-			document.head.appendChild(E('link', { 'rel': 'stylesheet', 'type': 'text/css', 'href': '/luci-static/lynxdns.css' }));
-		}
+
 		var config = (data && data.code === 0) ? data.data : {};
 		var routing = config.routing || {};
 		var geosite = routing.geosite || {};
 		var geoip = routing.geoip || {};
 
-		var m = E('div', { 'class': 'cbi-map' }, [
-			E('div', { 'class': 'cbi-map-descr' }, '配置基于 GeoSite 和 GeoIP 的 DNS 分流规则，决定域名和 IP 使用哪组 DNS 服务器解析。')
-		]);
+		var m = E('div', { 'class': 'cbi-map lynxdns-page-routing' });
 
-		var infoBox = E('div', { 'class': 'priority-info', 'style': 'margin-top:20px' }, [
-			E('strong', {}, '分流规则说明：'),
-			E('div', { 'style': 'margin-top:4px' },
-				'当 DNS 查询到达时，LynxDNS 按以下优先级依次检查规则：' +
-				'自定义规则 > 广告过滤 > GeoSite 分类 > GeoIP 分类 > 默认策略。' +
-				'下方配置的 GeoSite 分类决定匹配到的域名使用哪组 DNS 服务器。')
-		]);
-		m.appendChild(infoBox);
+
 
 		geositeRemoteList = createTagList(
 			geosite.remote || ['geolocation-!cn', 'google', 'github', 'gfw'],
@@ -133,8 +107,7 @@ return view.extend({
 			'例如 geolocation-!cn'
 		);
 		var geositeRemoteSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, 'GeoSite - 远程 DNS'),
-			E('div', { 'class': 'cbi-section-descr' }, '匹配这些 GeoSite 分类的域名将使用远程 DNS 服务器解析。通常包含海外域名，需要通过远程 DNS 获取正确结果。')
+			E('legend', {}, 'GeoSite - 远程 DNS')
 		]);
 		geositeRemoteSection.appendChild(E('div', { 'class': 'cbi-value' }, [
 			E('label', { 'class': 'cbi-value-title' }, '分类列表'),
@@ -148,8 +121,7 @@ return view.extend({
 			'例如 cn'
 		);
 		var geositeDomesticSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, 'GeoSite - 国内 DNS'),
-			E('div', { 'class': 'cbi-section-descr' }, '匹配这些 GeoSite 分类的域名将使用国内 DNS 服务器解析。通常包含中国大陆域名。')
+			E('legend', {}, 'GeoSite - 国内 DNS')
 		]);
 		geositeDomesticSection.appendChild(E('div', { 'class': 'cbi-value' }, [
 			E('label', { 'class': 'cbi-value-title' }, '分类列表'),
@@ -163,8 +135,7 @@ return view.extend({
 			'例如 category-ads-all'
 		);
 		var geositeAdFilterSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, 'GeoSite - 广告拦截'),
-			E('div', { 'class': 'cbi-section-descr' }, '匹配这些 GeoSite 分类的域名将被拦截（返回 NXDOMAIN）。用于广告和追踪器过滤。')
+			E('legend', {}, 'GeoSite - 广告拦截')
 		]);
 		geositeAdFilterSection.appendChild(E('div', { 'class': 'cbi-value' }, [
 			E('label', { 'class': 'cbi-value-title' }, '分类列表'),
@@ -178,8 +149,7 @@ return view.extend({
 			'例如 !cn'
 		);
 		var geoipRemoteSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, 'GeoIP - 远程 DNS'),
-			E('div', { 'class': 'cbi-section-descr' }, 'DNS 解析结果 IP 匹配这些 GeoIP 分类的查询将触发远程 DNS 重新解析。这是 GeoSite 规则未匹配时的回退策略。')
+			E('legend', {}, 'GeoIP - 远程 DNS')
 		]);
 		geoipRemoteSection.appendChild(E('div', { 'class': 'cbi-value' }, [
 			E('label', { 'class': 'cbi-value-title' }, '分类列表'),
@@ -187,10 +157,13 @@ return view.extend({
 		]));
 		m.appendChild(geoipRemoteSection);
 
-		return m;
+		if (!data || data.code !== 0) app.block(m);
+		m.lynxdnsSave = this.saveSettings.bind(this);
+		return app.mount(m, '分流规则');
 	},
 
-	handleSaveApply: function(ev) {
+	saveSettings: function(ev) {
+		if (!app.validate()) return Promise.resolve();
 		var patchData = {
 			routing: {
 				geosite: {
@@ -203,16 +176,16 @@ return view.extend({
 				}
 			}
 		};
-		apiPatch('/config', patchData).then(function(resp) {
+		return apiPatch('/config', patchData).then(function(resp) {
 			if (resp.code === 0) {
-				showToast('分流规则已保存并热加载完成。');
+				showToast('已保存');
 			} else {
 				showToast('保存失败：' + (resp.message || '未知错误'));
 			}
 		});
 	},
 
-	handleSave: function(ev) {
-		return this.handleSaveApply(ev);
-	}
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
 });

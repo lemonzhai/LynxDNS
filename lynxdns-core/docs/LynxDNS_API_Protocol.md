@@ -10,12 +10,14 @@
 
 ## 一、概述
 
+> 本文描述 LuCI 使用的内部 API（`/api/v1`）。独立 Web 控制台使用单独的会话与路由，见 [控制台 OpenAPI](../../docs/web-api.yaml)。此处的请求与响应示例可能省略新增字段；默认端口和密钥请以实际 YAML 为准。
+
 LynxDNS 内核采用 **RESTful API + WebSocket 双通道通讯架构**，内核运行后启动 HTTP API Server，前端（luci-app-lynxdns）通过 HTTP 请求进行配置管理和状态查询，通过 WebSocket 接收实时日志和 DNS 查询流。
 
 | 项目 | 默认值 |
 |------|--------|
 | API 监听地址 | `127.0.0.1` |
-| API 监听端口 | `9090` |
+| API 监听端口 | `5335` |
 | 认证方式 | Bearer Token |
 | 数据格式 | JSON |
 | 配置文件 | `/etc/lynxdns/config.yaml` |
@@ -122,7 +124,7 @@ GET /api/v1/version
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/version
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/version
 ```
 
 ---
@@ -183,7 +185,7 @@ GET /api/v1/status
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/status
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/status
 ```
 
 ---
@@ -209,7 +211,7 @@ POST /api/v1/restart
 **curl 示例**:
 
 ```bash
-curl -X POST -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/restart
+curl -X POST -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/restart
 ```
 
 ---
@@ -236,7 +238,7 @@ GET /api/v1/config
     },
     "api": {
       "addr": "127.0.0.1",
-      "port": 9090,
+      "port": 5335,
       "secret": "******"
     },
     "dns": {
@@ -287,7 +289,7 @@ GET /api/v1/config
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/config
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/config
 ```
 
 ---
@@ -334,7 +336,7 @@ PATCH /api/v1/config
 curl -X PATCH -H "Authorization: Bearer your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"server":{"listen_port":5354}}' \
-  http://127.0.0.1:9090/api/v1/config
+  http://127.0.0.1:5335/api/v1/config
 ```
 
 ---
@@ -360,7 +362,7 @@ POST /api/v1/config/reload
 **curl 示例**:
 
 ```bash
-curl -X POST -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/config/reload
+curl -X POST -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/config/reload
 ```
 
 ---
@@ -413,7 +415,7 @@ GET /api/v1/dns/stats
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/dns/stats
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/dns/stats
 ```
 
 ---
@@ -462,7 +464,7 @@ GET /api/v1/dns/cache
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" "http://127.0.0.1:9090/api/v1/dns/cache?page=1&page_size=20"
+curl -H "Authorization: Bearer your-secret-key" "http://127.0.0.1:5335/api/v1/dns/cache?page=1&page_size=20"
 ```
 
 ---
@@ -488,7 +490,7 @@ DELETE /api/v1/dns/cache
 **curl 示例**:
 
 ```bash
-curl -X DELETE -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/dns/cache
+curl -X DELETE -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/dns/cache
 ```
 
 ---
@@ -538,7 +540,7 @@ POST /api/v1/dns/lookup
 curl -X POST -H "Authorization: Bearer your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"domain":"www.google.com","type":"A"}' \
-  http://127.0.0.1:9090/api/v1/dns/lookup
+  http://127.0.0.1:5335/api/v1/dns/lookup
 ```
 
 ---
@@ -620,8 +622,8 @@ GET /api/v1/rules
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/rules
-curl -H "Authorization: Bearer your-secret-key" "http://127.0.0.1:9090/api/v1/rules?type=remote"
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/rules
+curl -H "Authorization: Bearer your-secret-key" "http://127.0.0.1:5335/api/v1/rules?type=remote"
 ```
 
 ---
@@ -674,7 +676,7 @@ POST /api/v1/rules
 curl -X POST -H "Authorization: Bearer your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"type":"remote","domain":".github.com","enabled":true}' \
-  http://127.0.0.1:9090/api/v1/rules
+  http://127.0.0.1:5335/api/v1/rules
 ```
 
 ---
@@ -718,7 +720,7 @@ PUT /api/v1/rules/:id
 curl -X PUT -H "Authorization: Bearer your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"domain":".githubusercontent.com","enabled":true}' \
-  http://127.0.0.1:9090/api/v1/rules/rule_006
+  http://127.0.0.1:5335/api/v1/rules/rule_006
 ```
 
 ---
@@ -742,7 +744,7 @@ DELETE /api/v1/rules/:id
 **curl 示例**:
 
 ```bash
-curl -X DELETE -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/rules/rule_006
+curl -X DELETE -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/rules/rule_006
 ```
 
 ---
@@ -777,7 +779,7 @@ POST /api/v1/rules/order
 curl -X POST -H "Authorization: Bearer your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"rule_ids":["rule_005","rule_001","rule_002","rule_003","rule_004"]}' \
-  http://127.0.0.1:9090/api/v1/rules/order
+  http://127.0.0.1:5335/api/v1/rules/order
 ```
 
 ---
@@ -828,7 +830,7 @@ GET /api/v1/geo/status
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/geo/status
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/geo/status
 ```
 
 ---
@@ -870,7 +872,7 @@ POST /api/v1/geo/update
 curl -X POST -H "Authorization: Bearer your-secret-key" \
   -H "Content-Type: application/json" \
   -d '{"target":"all"}' \
-  http://127.0.0.1:9090/api/v1/geo/update
+  http://127.0.0.1:5335/api/v1/geo/update
 ```
 
 ---
@@ -901,7 +903,7 @@ GET /api/v1/geo/sources
 **curl 示例**:
 
 ```bash
-curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:9090/api/v1/geo/sources
+curl -H "Authorization: Bearer your-secret-key" http://127.0.0.1:5335/api/v1/geo/sources
 ```
 
 ---
@@ -1196,7 +1198,7 @@ type LookupResponse struct {
 ```javascript
 // 封装 API 客户端
 var LynxDNS = {
-    baseUrl: 'http://127.0.0.1:9090/api/v1',
+    baseUrl: 'http://127.0.0.1:5335/api/v1',
     token: '',
 
     request: function(method, path, data, callback) {
@@ -1271,7 +1273,7 @@ var LynxDNS = {
 local io = require "io"
 local json = require "luci.jsonc"
 
-local API_BASE = "http://127.0.0.1:9090/api/v1"
+local API_BASE = "http://127.0.0.1:5335/api/v1"
 
 function api_call(method, path, data, token)
     local cmd = string.format(
@@ -1298,7 +1300,7 @@ end
 
 ```javascript
 function connectLogStream(token, onMessage) {
-    var ws = new WebSocket('ws://127.0.0.1:9090/api/v1/stream/logs?token=' + token);
+    var ws = new WebSocket('ws://127.0.0.1:5335/api/v1/stream/logs?token=' + token);
     ws.onmessage = function(event) {
         var logEntry = JSON.parse(event.data);
         onMessage(logEntry);
@@ -1314,7 +1316,7 @@ function connectLogStream(token, onMessage) {
 }
 
 function connectQueryStream(token, onMessage) {
-    var ws = new WebSocket('ws://127.0.0.1:9090/api/v1/stream/queries?token=' + token);
+    var ws = new WebSocket('ws://127.0.0.1:5335/api/v1/stream/queries?token=' + token);
     ws.onmessage = function(event) {
         var query = JSON.parse(event.data);
         onMessage(query);

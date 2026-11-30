@@ -3,6 +3,7 @@ package cache
 import (
 	"container/list"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,16 +28,19 @@ type Stats struct {
 }
 
 type DNSCache struct {
-	mu       sync.RWMutex
-	entries  map[string]*list.Element
-	lruList  *list.List
-	maxSize  int
-	lazy     bool
-	hits     int64
-	misses   int64
+	mu      sync.RWMutex
+	entries map[string]*list.Element
+	lruList *list.List
+	maxSize int
+	lazy    bool
+	hits    int64
+	misses  int64
 }
 
 func New(maxSize int, lazy bool) *DNSCache {
+	if maxSize < 1 {
+		maxSize = 1
+	}
 	return &DNSCache{
 		entries: make(map[string]*list.Element, maxSize),
 		lruList: list.New(),
@@ -46,50 +50,52 @@ func New(maxSize int, lazy bool) *DNSCache {
 }
 
 func key(domain string, qtype uint16) string {
-	return strings.ToLower(dns.Fqdn(domain)) + "/" + dns.TypeToString[qtype]
+	return strings.ToLower(dns.Fqdn(domain)) + "/" + strconv.Itoa(int(qtype))
 }
 
 func (c *DNSCache) Get(domain string, qtype uint16) (*dns.Msg, bool) {
 	k := key(domain, qtype)
-	c.mu.RLock()
-	elem, ok := c.entries[k]
-	c.mu.RUnlock()
-
-	if !ok {
-		c.mu.Lock()
-		c.misses++
-		c.mu.Unlock()
-		return nil, false
-	}
-
-	entry := elem.Value.(*CacheEntry)
-
-	now := time.Now()
-	if now.After(entry.ExpireAt) {
-		if c.lazy {
-			c.mu.Lock()
-			c.hits++
-			c.lruList.MoveToFront(elem)
-			c.mu.Unlock()
-			return copyMsg(entry.Msg), true
-		}
-		c.mu.Lock()
-		c.misses++
-		delete(c.entries, entry.Key)
-		c.lruList.Remove(elem)
-		c.mu.Unlock()
-		return nil, false
-	}
-
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	elem, ok := c.entries[k]
+	if !ok {
+		c.misses++
+		return nil, false
+	}
+	entry := elem.Value.(*CacheEntry)
+	now := time.Now()
+	stale := !now.Before(entry.ExpireAt)
+	// Stale answers are bounded to 30 seconds and returned with a one-second TTL.
+	if stale && (!c.lazy || now.Sub(entry.ExpireAt) > 30*time.Second) {
+		c.misses++
+		delete(c.entries, k)
+		c.lruList.Remove(elem)
+		return nil, false
+	}
 	c.hits++
 	c.lruList.MoveToFront(elem)
-	c.mu.Unlock()
-	return copyMsg(entry.Msg), true
+	msg := copyMsg(entry.Msg)
+	age := uint32(max(0, now.Sub(entry.CreatedAt).Seconds()))
+	for _, section := range [][]dns.RR{msg.Answer, msg.Ns, msg.Extra} {
+		for _, rr := range section {
+			if rr == nil || rr.Header().Rrtype == dns.TypeOPT {
+				continue
+			}
+			h := rr.Header()
+			if stale {
+				h.Ttl = 1
+			} else if h.Ttl > age {
+				h.Ttl -= age
+			} else {
+				h.Ttl = 0
+			}
+		}
+	}
+	return msg, true
 }
 
 func (c *DNSCache) Set(domain string, qtype uint16, msg *dns.Msg, serverUsed string) {
-	if msg == nil || len(msg.Answer) == 0 {
+	if msg == nil || len(msg.Answer) == 0 || msg.Truncated || msg.Rcode != dns.RcodeSuccess {
 		return
 	}
 
@@ -125,14 +131,16 @@ func (c *DNSCache) Set(domain string, qtype uint16, msg *dns.Msg, serverUsed str
 }
 
 func (c *DNSCache) IsLazy() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.lazy
 }
 
 func (c *DNSCache) IsExpired(domain string, qtype uint16) (bool, error) {
 	k := key(domain, qtype)
 	c.mu.RLock()
+	defer c.mu.RUnlock()
 	elem, ok := c.entries[k]
-	c.mu.RUnlock()
 
 	if !ok {
 		return false, fmt.Errorf("cache entry not found: %s", k)
@@ -185,14 +193,22 @@ func (c *DNSCache) Entries(page, pageSize int, domainFilter string) ([]CacheEntr
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
+	if page < 1 || pageSize < 1 || pageSize > 1000 {
+		return []CacheEntryView{}, 0
+	}
 	var all []CacheEntryView
 	for e := c.lruList.Front(); e != nil; e = e.Next() {
 		entry := e.Value.(*CacheEntry)
 		parts := strings.SplitN(entry.Key, "/", 2)
 		domain := parts[0]
+		domain = strings.SplitN(domain, "|", 2)[0]
 		qtype := ""
 		if len(parts) > 1 {
-			qtype = parts[1]
+			n, _ := strconv.Atoi(parts[1])
+			qtype = dns.TypeToString[uint16(n)]
+			if qtype == "" {
+				qtype = "TYPE" + parts[1]
+			}
 		}
 
 		if domainFilter != "" && !strings.Contains(strings.ToLower(domain), strings.ToLower(domainFilter)) {
@@ -217,6 +233,9 @@ func (c *DNSCache) Entries(page, pageSize int, domainFilter string) ([]CacheEntr
 	}
 
 	total := len(all)
+	if page-1 > total/pageSize {
+		return []CacheEntryView{}, total
+	}
 	start := (page - 1) * pageSize
 	if start >= total {
 		return []CacheEntryView{}, total
@@ -283,4 +302,17 @@ func extractIPs(msg *dns.Msg) []string {
 		}
 	}
 	return ips
+}
+
+// Reconfigure preserves the cache object shared with the API and invalidates old policy data.
+func (c *DNSCache) Reconfigure(size int, lazy bool) {
+	if size < 1 {
+		size = 1
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.maxSize = size
+	c.lazy = lazy
+	c.entries = make(map[string]*list.Element, size)
+	c.lruList.Init()
 }

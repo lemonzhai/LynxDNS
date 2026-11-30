@@ -2,306 +2,90 @@
 
 # 🐱 LynxDNS
 
-**一个为 OpenWrt 打造的智能 DNS 分流器**
+**面向 OpenWrt / iStoreOS 的 DNS 分流器，提供 LuCI 管理页和独立 Web 控制台。**
 
-[![Go Version](https://img.shields.io/badge/Go-1.26-blue.svg)](https://go.dev)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-OpenWrt-orange.svg)](https://openwrt.org)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Platform: OpenWrt](https://img.shields.io/badge/Platform-OpenWrt-orange.svg)](https://openwrt.org)
 
-高性能 · 易配置 · 全中文界面
+[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [更新记录](CHANGELOG.md) · [运行与开发](docs/running-and-development.md)
 
 </div>
 
----
+## 功能
 
-## ✨ 特性
+- 按自定义规则、GeoSite、GeoIP 和默认策略分流，可为国内和远程查询分别配置上游。支持 UDP、TCP、DoT 和 DoH。
+- 提供 DNS 缓存、懒缓存、广告过滤与 DNS 泄漏保护。Geo 和广告规则数据由运行中的服务管理，不需要从源码目录手动复制。
+- 在 LuCI 管理服务与监听设置；在独立控制台查看查询趋势、上游状态、查询记录和运行日志，也可编辑 DNS 上游及分流规则。
+- 覆盖安装时保留已有配置、规则和数据。启动后的健康检查失败时，安装器会恢复旧版本。
 
-- 🚀 **高性能查询** - 本地域名平均延迟 7.6ms，缓存命中 < 1ms
-- 🌐 **智能分流** - 基于 GeoSite/GeoIP 自动识别本地/远程域名，分别转发
-- 🛡️ **广告过滤** - 内置 AdGuard DNS Filter 规则，自动更新
-- 🔒 **DNS 泄漏保护** - 严格/标准/宽松三种模式，防止 DNS 泄露
-- 📊 **实时监控** - WebSocket 实时推送 DNS 查询日志，彩色高亮
-- 🎛️ **LuCI Web 界面** - 全中文管理界面，可视化配置
-- 📝 **自定义规则** - 支持精确/后缀/通配符/正则/关键字 5 种匹配模式
-- 🔄 **配置热更新** - 修改配置无需重启服务
-- 📦 **一键安装** - 支持 x86_64、aarch64、arm、mips 等多架构
-- 🌍 **多协议支持** - UDP、TCP、DNS-over-TLS (DoT)、DNS-over-HTTPS (DoH)
+## 界面预览
 
----
+以下是独立 Web 控制台的实际界面，查询记录使用本地演示数据。OpenWrt 上可从 LuCI「服务 → LynxDNS」进入控制台。
 
-## 📸 截图
+| 运行概览 | DNS 服务器 |
+| --- | --- |
+| [![运行概览](docs/screenshots/overview.png)](docs/screenshots/overview.png) | [![DNS 服务器配置](docs/screenshots/dns.png)](docs/screenshots/dns.png) |
+| **自定义规则** | **查询记录** |
+| [![自定义规则](docs/screenshots/rules.png)](docs/screenshots/rules.png) | [![查询记录](docs/screenshots/logs.png)](docs/screenshots/logs.png) |
 
-| 概览 | DNS 配置 |
-|:---:|:---:|
-| ![概览](docs/screenshots/overview.png) | ![DNS](docs/screenshots/dns.png) |
+## OpenWrt / iStoreOS 快速安装
 
-| 分流规则 | 实时日志 |
-|:---:|:---:|
-| ![规则](docs/screenshots/rules.png) | ![日志](docs/screenshots/logs.png) |
+1. 打开 [Releases](https://github.com/lemonzhai/LynxDNS/releases)，下载目标版本的 `lynxdns_版本_all_luci.run` 和 `SHA256SUMS`。从 v1.0.4 起，新版 Release 提供 SHA-256 校验文件，且该版本的发行说明会注明打包架构与实机验证范围。
+2. 在有 `sha256sum` 的电脑上核对文件。上传 `.run` 到路由器后，以 root 通过 SSH 执行安装。以下以 v1.0.4 为例：
 
----
+   ```sh
+   # 校验指定文件；两个文件应位于同一目录
+   grep '  lynxdns_1\.0\.4_all_luci\.run$' SHA256SUMS | sha256sum -c -
 
-## 🚀 快速安装
+   # 在路由器上执行（替换为实际上传的路径）
+   sh /tmp/lynxdns_1.0.4_all_luci.run
+   ```
 
-### 一键安装（推荐）
+3. 登录 LuCI，打开「服务 → LynxDNS」。首次使用时，在服务管理页点击「初始化控制台」，设置独立的管理员密码。已有控制台密码在升级后继续使用。
+4. 在接管 DNS 前，从你的电脑向 `路由器IP:5334` 发起一次测试，例如 `dig @192.0.2.1 -p 5334 example.com`（把示例地址换成路由器 IP）。LynxDNS 默认不修改 DHCP 或防火墙，也不会自动替换系统 DNS；验证后再按网络拓扑调整 DNS 转发。
 
-下载安装包，通过 iStoreOS/OpenWrt 的离线安装页面上传，或通过 SSH 执行：
+安装前用 `df -h /tmp /etc` 检查空间。多架构包解压会使用 `/tmp`，上传文件后建议仍有至少 200 MiB 可用；覆盖安装还需为 `/etc/lynxdns-backups/` 预留备份空间。安装器需要 LuCI 兼容层、`nixio`、`jsonc`、`curl`、`uci`、`tar`、`gzip`、`sha256sum` 和 `jsonfilter`。常见架构可自动识别；若提示需要手动选择，请查看以下命令的帮助和对应版本的发行说明。MIPS 需要同时确认字节序和浮点 ABI，不能只凭设备型号猜测。
 
-```bash
-# 下载安装包
-wget https://github.com/lemonzhai/LynxDNS/releases/latest/download/lynxdns_1.0.3_all_luci.run
-
-# 执行安装（自动检测架构）
-sh lynxdns_1.0.3_all_luci.run
+```sh
+sh /tmp/lynxdns_1.0.4_all_luci.run --help
+sh /tmp/lynxdns_1.0.4_all_luci.run --arch aarch64  # 仅在确认设备架构后使用
 ```
 
-安装完成后，访问 `http://路由器IP/cgi-bin/luci/admin/services/lynxdns` 即可使用。
+历史版本可从 [Releases](https://github.com/lemonzhai/LynxDNS/releases) 选择对应标签下载；旧版文件名和安装选项以各自发行说明为准。
 
-### 支持架构
+## 默认监听与日常运行
 
-安装包内置以下 8 种架构二进制，安装时自动检测：
+| 入口 | 默认设置 | 用途 |
+| --- | --- | --- |
+| DNS | `0.0.0.0:5334`（UDP/TCP） | DNS 客户端或转发器查询 |
+| 内部 API | `127.0.0.1:5335` | 本机管理，不对公网开放 |
+| 独立 Web 控制台 | `127.0.0.1:8088`；OpenWrt 安装器能安全识别管理接口时可绑定到该接口 | 初始化后使用独立密码登录；无可用管理地址时从 LuCI 打开 |
 
-| 架构 | 适用设备 |
-|------|---------|
-| x86_64 | x86 软路由、虚拟机 |
-| aarch64 | NanoPi R4S/R2S、树莓派 4 |
-| armv7 | ARMv7 路由器 |
-| arm | ARM v5 路由器 |
-| mipsel-softfloat | 小米路由 3G、Newifi D2、K2P |
-| mipsel-hardfloat | MIPS 小端硬浮点设备 |
-| mips-softfloat | 老旧 Broadcom/Atheros 设备 |
-| mips-hardfloat | MIPS 大端硬浮点设备 |
+初始国内上游为 `223.5.5.5`、`119.29.29.29`，远程上游为 `tls://8.8.8.8:853`，默认解析策略为国内上游。独立控制台若使用 HTTP，仅应在可信管理网访问；不要从公网转发管理端口。
 
-### 安装参数
-
-```bash
-sh lynxdns_*.run                  # 自动检测架构安装
-sh lynxdns_*.run --arch aarch64   # 指定架构
-sh lynxdns_*.run --extract        # 仅解压不安装
-sh lynxdns_*.run --help           # 查看帮助
+```sh
+/etc/init.d/lynxdns status       # 查看进程状态
+/etc/init.d/lynxdns restart      # 重启（会短暂中断 DNS）
+/etc/lynxdns/lynxdns -version    # 查看内核版本
+/etc/lynxdns/lynxdns -check-config
+/etc/lynxdns/lynxdns -check-health  # 服务启动后检查内部 API、控制台与 DNS
 ```
 
-### 手动安装
+服务的 YAML 配置保存在 `/etc/lynxdns/config.yaml`。在控制台的「运行日志」可切换查询记录和程序日志，查看程序日志也可用 `tail -n 100 /var/log/lynxdns.log`（若修改了日志路径，请使用实际路径）。在「Geo 数据」可查看数据状态并手动刷新。
 
-```bash
-# 1. 复制二进制
-cp lynxdns-core/bin/lynxdns-x86_64 /etc/lynxdns/lynxdns
-chmod +x /etc/lynxdns/lynxdns
+### 升级和回滚
 
-# 2. 复制配置和数据
-cp lynxdns-core/config.yaml /etc/lynxdns/
-cp -r lynxdns-core/data/ /etc/lynxdns/data/
+手动升级时，从 Releases 下载并校验新 `.run`，然后按安装步骤覆盖执行。如果服务原先运行，新程序必须通过健康检查才能完成切换；如果原先停止，安装后保持停止。显式 `--rollback` 会恢复最近一次成功安装前的快照，也可能还原当时的配置与规则，执行前请备份。GitHub Releases 的 `.run` 下载与控制台内置的内核更新不是同一条通道；后者须由管理员另行配置可信签名仓库。
 
-# 3. 复制 LuCI 界面文件
-cp -r luci-app-lynxdns/htdocs/* /www/
-cp luci-app-lynxdns/luasrc/controller/lynxdns.lua /usr/lib/lua/luci/controller/
-cp -r luci-app-lynxdns/root/* /
+## 文档与源码
 
-# 4. 启动服务
-/etc/init.d/lynxdns enable
-/etc/init.d/lynxdns start
-```
+- [运行与开发指南](docs/running-and-development.md)：本地启动、构建、测试与安装包制作。
+- [OpenWrt 安装、升级与回滚](scripts/README-openwrt.md)：`.run` 参数、备份恢复和控制台监听行为。
+- [内核开发指南](lynxdns-core/docs/LynxDNS_Kernel_Guide.md) · [内部 API](lynxdns-core/docs/LynxDNS_API_Protocol.md) · [控制台 API（OpenAPI）](docs/web-api.yaml)
+- [DNS 查询演示](scripts/README-dns-demo.md) · [第三方前端组件说明](web/THIRD_PARTY_NOTICES.md)
 
----
+源码目录：`lynxdns-core/` 为 Go 内核，`luci-app-lynxdns/` 为 OpenWrt 管理界面，`web/` 为独立控制台，`scripts/` 为打包和验证工具。
 
-## 📖 使用说明
+## 致谢与许可
 
-### 首次配置
-
-安装后，LynxDNS 使用以下默认配置：
-
-| 配置项 | 默认值 |
-|--------|--------|
-| DNS 监听 | `0.0.0.0:5334` (UDP/TCP) |
-| API 监听 | `127.0.0.1:5335` |
-| 本地 DNS | `223.5.5.5:53`, `119.29.29.29:53` |
-| 远程 DNS | `8.8.8.8:853` (DoT) |
-| 缓存大小 | 4096 条 |
-| 懒缓存 | 启用 |
-| 广告过滤 | 启用 |
-| 泄漏保护 | 启用 (宽松模式) |
-
-### DNS 分流逻辑
-
-```
-DNS 请求
-  │
-  ├── 自定义规则匹配 ──→ 拦截 / 重定向 / 本地DNS / 远程DNS
-  │
-  ├── 广告过滤匹配 ──→ 拦截 (返回空响应)
-  │
-  ├── GeoSite 匹配 ──→ 本地DNS (cn) / 远程DNS (geolocation-!cn)
-  │
-  ├── 泄漏保护 ──→ 根据模式处理
-  │
-  └── 默认策略 ──→ 本地DNS / 远程DNS
-```
-
-### 自定义规则
-
-支持 5 种域名匹配模式：
-
-| 模式 | 示例 | 说明 |
-|------|------|------|
-| 精确匹配 | `example.com` | 完全匹配域名 |
-| 后缀匹配 | `.example.com` | 匹配所有子域名 |
-| 通配符 | `*.example.com` | 匹配所有子域名 |
-| 正则表达式 | `regexp:ad\d+\.com` | 使用正则表达式 |
-| 关键字 | `keyword:adservice` | 包含关键字的域名 |
-
----
-
-## 🏗️ 项目结构
-
-```
-LynxDNS/
-├── luci-app-lynxdns/           # LuCI Web 管理界面
-│   ├── htdocs/                 # 前端静态资源 (JS/CSS)
-│   │   ├── luci-static/
-│   │   │   ├── lynxdns.css     # 全局样式
-│   │   │   └── resources/view/lynxdns/
-│   │   │       ├── overview.js # 概览页
-│   │   │       ├── dns.js      # DNS 配置
-│   │   │       ├── rules.js    # 分流规则
-│   │   │       ├── routing.js  # 路由配置
-│   │   │       ├── geo.js      # Geo 数据管理
-│   │   │       ├── advanced.js # 高级设置
-│   │   │       └── logs.js     # 实时日志
-│   ├── luasrc/
-│   │   └── controller/
-│   │       └── lynxdns.lua     # LuCI 后端控制器
-│   └── root/
-│       └── etc/
-│           ├── config/         # UCI 配置
-│           ├── init.d/         # 服务脚本
-│           └── uci-defaults/   # 首次启动脚本
-│
-└── lynxdns-core/               # DNS 核心引擎 (Go)
-    ├── cmd/lynxdns/
-    │   └── main.go             # 入口
-    ├── internal/
-    │   ├── api/                # RESTful API + WebSocket
-    │   ├── cache/              # LRU 缓存引擎
-    │   ├── client/             # DNS 客户端 (UDP/TCP/DoT/DoH)
-    │   ├── config/             # 配置管理
-    │   ├── geodata/            # GeoSite/GeoIP/AdFilter 数据
-    │   ├── log/                # 彩色日志
-    │   ├── resolver/           # 核心解析路由
-    │   ├── rules/              # 自定义规则引擎
-    │   ├── server/             # DNS 服务器
-    │   └── updater/            # 数据自动更新
-    ├── configs/
-    │   └── config.yaml         # 默认配置
-    └── data/                   # Geo 数据文件
-```
-
----
-
-## ⚙️ 配置示例
-
-```yaml
-server:
-  enabled: true
-  listen_addr: "0.0.0.0"
-  listen_port: 5334
-
-api:
-  addr: "127.0.0.1"
-  port: 5335
-
-dns:
-  domestic:
-    - "udp://223.5.5.5:53"
-    - "udp://119.29.29.29:53"
-  remote:
-    - "tls://8.8.8.8:853"
-  default: domestic
-  bootstrap:
-    - "udp://223.5.5.5:53"
-
-advanced:
-  concurrency: 3
-  cache:
-    enabled: true
-    size: 4096
-    lazy: true
-  leak_protection:
-    enabled: true
-    mode: loose
-  ad_filter:
-    enabled: true
-
-routing:
-  geosite:
-    remote:
-      - "geolocation-!cn"
-      - "google"
-      - "github"
-    domestic:
-      - "cn"
-    ad_filter:
-      - "category-ads-all"
-
-geo:
-  auto_update: true
-  update_cron: "0 3 * * *"
-  geosite_url: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
-  geoip_url: "https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip.dat"
-  ad_filter_url: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
-```
-
----
-
-## 📊 性能
-
-在 iStoreOS 22.03 (x86_64) 上的实测数据：
-
-| 指标 | LynxDNS |
-|------|---------|
-| 本地域名平均延迟 | ~7.6ms |
-| 远程域名平均延迟 | ~7.1ms |
-| 缓存命中延迟 | ~0.65ms |
-| 内存占用 | ~78MB |
-| 二进制大小 | ~9MB |
-
----
-
-## 🔧 编译
-
-```bash
-cd lynxdns-core
-
-# 编译 x86_64
-GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o lynxdns-x86_64 ./cmd/lynxdns/
-
-# 编译 aarch64
-GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o lynxdns-aarch64 ./cmd/lynxdns/
-
-# 编译 mipsel
-GOOS=linux GOARCH=mipsle GOMIPS=softfloat go build -ldflags="-s -w" -o lynxdns-mipsel-softfloat ./cmd/lynxdns/
-```
-
----
-
-## 🤝 致谢
-
-- [mosdns](https://github.com/IrineSistiana/mosdns) - 优秀的 DNS 转发器，本项目的灵感来源之一
-- [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat) - GeoSite/GeoIP 数据
-- [AdGuard SDNS Filter](https://github.com/AdguardTeam/AdguardSDNSFilter) - 广告过滤规则
-- [miekg/dns](https://github.com/miekg/dns) - Go DNS 库
-
----
-
-##  声明
- Go 语言和网络编程的开源实践项目，仅用于技术学习与交流。
-
-- 本项目基于 [MIT License](LICENSE) 开源，代码仅供学习参考
-- 本项目提供的 DNS 分流功能是标准的网络技术服务，用户应确保在所在地区法律法规允许的范围内合法使用
-- 因使用不当或违反当地法律法规所产生的任何后果，由使用者自行承担，与项目作者无关
-- 如果本项目侵犯了您的合法权益，请通过 Issue 联系，将及时处理
-
----
-
-##  License
-
-[MIT License](LICENSE)
+感谢 [OpenWrt](https://openwrt.org/)、[miekg/dns](https://github.com/miekg/dns)、[Loyalsoldier](https://github.com/Loyalsoldier) 和 [AdGuard DNS Filter](https://github.com/AdguardTeam/AdGuardSDNSFilter) 等上游项目。LynxDNS 采用 [MIT License](LICENSE)。部署前请备份路由器配置，并结合自身网络验证 DNS 及分流策略。

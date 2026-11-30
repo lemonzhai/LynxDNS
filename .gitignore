@@ -1,4 +1,5 @@
 dist/
+__pycache__/
 *.exe
 *.tmp
 *.run
@@ -15,3 +16,18 @@ build-binaries.bat
 build-run.ps1
 LynxDNS_vs_mosdns_*.md
 LynxDNS_需求验证清单.md
+
+!/web/package-lock.json
+/lynxdns-core/internal/api/webdist/*
+!/lynxdns-core/internal/api/webdist/placeholder.txt
+/web/playwright-report/
+/web/test-results/
+# 忽略本机编辑器、实验资料和构建临时文件
+/.trae/
+/temp/
+/dns_test_tool/
+/历史上下文/
+/生产环境.md
+/docs/audit/
+/docs/*-2026-11-27.md
+/docs/LynxDNS独立控制台与内核升级实施方案.md

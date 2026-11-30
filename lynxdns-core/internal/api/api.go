@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -33,22 +37,29 @@ type APIResponse struct {
 }
 
 type Server struct {
-	cfg        *config.Manager
-	resolver   *resolver.Resolver
-	ruleEngine *xrules.Engine
-	geoMgr     *geodata.Manager
-	cache      *xcache.DNSCache
-	client     *xclient.DNSClient
-	geoUpdater *updater.Updater
-	router     *chi.Mux
-	server     *http.Server
-	secret     string
-	version    string
-	buildTime  string
-	goVersion  string
-	buildOS    string
-	buildArch  string
-	restartFn  func()
+	cfg              *config.Manager
+	resolver         *resolver.Resolver
+	ruleEngine       *xrules.Engine
+	geoMgr           *geodata.Manager
+	cache            *xcache.DNSCache
+	client           *xclient.DNSClient
+	geoUpdater       *updater.Updater
+	router           *chi.Mux
+	server           *http.Server
+	secret           string
+	version          string
+	buildTime        string
+	goVersion        string
+	buildOS          string
+	buildArch        string
+	restartFn        func()
+	lifecycle        sync.Mutex
+	restarting       atomic.Bool
+	dnsRunning       func() bool
+	webRunning       func() bool
+	webBridgeRunning func() bool
+	webListenIP      func() string
+	updateGuard      func() bool
 }
 
 var upgrader = websocket.Upgrader{
@@ -57,8 +68,24 @@ var upgrader = websocket.Upgrader{
 		if origin == "" {
 			return true
 		}
-		host := r.Host
-		return strings.HasPrefix(origin, "http://"+host) || strings.HasPrefix(origin, "https://"+host)
+		u, err := url.Parse(origin)
+		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") || (u.Scheme != "http" && u.Scheme != "https") {
+			return false
+		}
+		want, err := url.Parse(u.Scheme + "://" + r.Host)
+		if err != nil {
+			return false
+		}
+		effectivePort := func(u *url.URL) string {
+			if u.Port() != "" {
+				return u.Port()
+			}
+			if u.Scheme == "https" {
+				return "443"
+			}
+			return "80"
+		}
+		return strings.EqualFold(u.Hostname(), want.Hostname()) && effectivePort(u) == effectivePort(want)
 	},
 }
 
@@ -79,6 +106,19 @@ func NewServer(cfg *config.Manager, res *resolver.Resolver, ruleEngine *xrules.E
 	return s
 }
 
+func (s *Server) SetBuildInfo(at, goVersion, platform, arch string) {
+	s.buildTime = at
+	s.goVersion = goVersion
+	s.buildOS = platform
+	s.buildArch = arch
+}
+func (s *Server) SetDNSRunning(fn func() bool)       { s.dnsRunning = fn }
+func (s *Server) SetWebRunning(fn func() bool)       { s.webRunning = fn }
+func (s *Server) SetWebBridgeRunning(fn func() bool) { s.webBridgeRunning = fn }
+func (s *Server) SetWebListenIP(fn func() string)    { s.webListenIP = fn }
+
+func (s *Server) SetUpdateGuard(fn func() bool) { s.updateGuard = fn }
+
 func (s *Server) SetRestartFunc(fn func()) {
 	s.restartFn = fn
 }
@@ -86,9 +126,23 @@ func (s *Server) SetRestartFunc(fn func()) {
 func (s *Server) setupRouter() {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.RealIP)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			next.ServeHTTP(w, r)
+		})
+	})
 
 	r.Use(s.authMiddleware)
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead && s.updateGuard != nil && s.updateGuard() {
+				writeError(out, 409, "kernel update is in progress")
+				return
+			}
+			next.ServeHTTP(out, r)
+		})
+	})
 
 	r.Get("/api/v1/version", s.handleVersion)
 	r.Get("/api/v1/status", s.handleStatus)
@@ -123,36 +177,44 @@ func (s *Server) setupRouter() {
 }
 
 func (s *Server) Start(addr string, port int) error {
-	listenAddr := net.JoinHostPort(addr, strconv.Itoa(port))
-	s.server = &http.Server{
-		Addr:    listenAddr,
-		Handler: s.router,
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.server != nil {
+		return errors.New("API already running")
 	}
-
-	s.secret = s.cfg.Get().API.Secret
-
-	xlog.Info("API server starting on %s", listenAddr)
+	listenAddr := net.JoinHostPort(addr, strconv.Itoa(port))
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return err
+	}
+	server := &http.Server{Addr: listenAddr, Handler: s.router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
+	s.server = server
 	go func() {
-		if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 			xlog.Error("API server error: %v", err)
 		}
 	}()
-
 	return nil
 }
-
 func (s *Server) Stop(ctx context.Context) error {
-	if s.server != nil {
-		return s.server.Shutdown(ctx)
+	s.lifecycle.Lock()
+	defer s.lifecycle.Unlock()
+	if s.server == nil {
+		return nil
 	}
-	return nil
+	err := s.server.Shutdown(ctx)
+	if err != nil {
+		_ = s.server.Close()
+	}
+	s.server = nil
+	return err
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		secret := s.cfg.Get().API.Secret
 		if secret == "" {
-			next.ServeHTTP(w, r)
+			writeError(w, http.StatusServiceUnavailable, "API secret is not configured")
 			return
 		}
 
@@ -205,8 +267,16 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"bootstrap": buildServerStatusList(cfg.DNS.Bootstrap, upstreamStatuses),
 	}
 
+	webIP := ""
+	if s.webListenIP != nil {
+		webIP = s.webListenIP()
+	}
 	writeOK(w, map[string]interface{}{
 		"running":           true,
+		"web_listen_ip":     webIP,
+		"dns_ready":         s.dnsRunning != nil && s.dnsRunning(),
+		"web_ready":         s.webRunning != nil && s.webRunning(),
+		"web_bridge_ready":  s.webBridgeRunning != nil && s.webBridgeRunning(),
 		"uptime_seconds":    int64(uptime.Seconds()),
 		"dns_queries_total": stats.TotalQueries,
 		"cache_hits":        stats.CacheHits,
@@ -254,12 +324,17 @@ func buildServerStatusList(addrs []string, statuses map[string]*xclient.Upstream
 }
 
 func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
+	if !s.restarting.CompareAndSwap(false, true) {
+		writeError(w, 409, "restart already in progress")
+		return
+	}
 	writeJSON(w, http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "service restarting",
 		Data:    nil,
 	})
 	go func() {
+		defer s.restarting.Store(false)
 		time.Sleep(100 * time.Millisecond)
 		if s.restartFn != nil {
 			s.restartFn()
@@ -287,17 +362,9 @@ func (s *Server) handlePatchConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.cfg.Save(); err != nil {
-		writeError(w, http.StatusInternalServerError, "config save failed: "+err.Error())
-		return
-	}
-
-	cfg := s.cfg.Get()
-	s.resolver.UpdateConfig(cfg)
-
 	writeJSON(w, http.StatusOK, APIResponse{
 		Code:    0,
-		Message: "config updated and hot-reloaded",
+		Message: "config saved; DNS policies reloaded; listener, log path and data directory changes require service restart",
 		Data:    nil,
 	})
 }
@@ -329,6 +396,10 @@ func (s *Server) handleGetCache(w http.ResponseWriter, r *http.Request) {
 		pageSize = 20
 	}
 
+	if page < 1 || pageSize < 1 || pageSize > 1000 {
+		writeError(w, 400, "invalid pagination")
+		return
+	}
 	entries, total := s.cache.Entries(page, pageSize, domainFilter)
 	stats := s.cache.Stats()
 
@@ -447,7 +518,11 @@ func (s *Server) handleAddRule(w http.ResponseWriter, r *http.Request) {
 
 	rule, err := s.ruleEngine.Add(xrules.RuleType(req.Type), req.Domain, req.Target, enabled)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		if errors.Is(err, xrules.ErrDuplicate) {
+			writeError(w, 409, err.Error())
+		} else {
+			writeError(w, 400, err.Error())
+		}
 		return
 	}
 
@@ -474,7 +549,11 @@ func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 
 	rule, err := s.ruleEngine.Update(id, xrules.RuleType(req.Type), req.Domain, req.Target, req.Enabled)
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+		status := 400
+		if _, ok := s.ruleEngine.Get(id); !ok {
+			status = 404
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 
@@ -536,23 +615,26 @@ func (s *Server) handleGeoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Target == "" {
+	if req.Target != "geosite" && req.Target != "geoip" && req.Target != "ad_filter" && req.Target != "all" {
 		writeError(w, http.StatusBadRequest, "target is required")
 		return
 	}
 
-	go func() {
-		if err := s.geoUpdater.UpdateTarget(req.Target); err != nil {
-			xlog.Error("geo update failed for %s: %v", req.Target, err)
+	if err := s.geoUpdater.StartUpdate(req.Target); err != nil {
+		if errors.Is(err, updater.ErrUpdateInProgress) {
+			writeError(w, http.StatusConflict, "已有 Geo 数据更新正在进行")
+		} else {
+			writeError(w, http.StatusBadRequest, err.Error())
 		}
-	}()
+		return
+	}
 
 	writeJSON(w, http.StatusOK, APIResponse{
 		Code:    0,
 		Message: "update started",
 		Data: map[string]interface{}{
 			"target": req.Target,
-			"status": "downloading",
+			"status": "pending",
 		},
 	})
 }
@@ -560,15 +642,15 @@ func (s *Server) handleGeoUpdate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGeoSources(w http.ResponseWriter, r *http.Request) {
 	cfg := s.cfg.Get()
 	writeOK(w, map[string]interface{}{
-		"geosite_url":         cfg.Geo.GeositeURL,
-		"geosite_backup_url":  cfg.Geo.GeositeBackupURL,
-		"geoip_url":           cfg.Geo.GeoipURL,
-		"geoip_backup_url":    cfg.Geo.GeoipBackupURL,
-		"ad_filter_url":       cfg.Geo.AdFilterURL,
+		"geosite_url":          cfg.Geo.GeositeURL,
+		"geosite_backup_url":   cfg.Geo.GeositeBackupURL,
+		"geoip_url":            cfg.Geo.GeoipURL,
+		"geoip_backup_url":     cfg.Geo.GeoipBackupURL,
+		"ad_filter_url":        cfg.Geo.AdFilterURL,
 		"ad_filter_backup_url": cfg.Geo.AdFilterBackupURL,
-		"data_dir":            cfg.Geo.DataDir,
-		"auto_update":         cfg.Geo.AutoUpdate,
-		"update_cron":         cfg.Geo.UpdateCron,
+		"data_dir":             cfg.Geo.DataDir,
+		"auto_update":          cfg.Geo.AutoUpdate,
+		"update_cron":          cfg.Geo.UpdateCron,
 	})
 }
 
@@ -610,6 +692,7 @@ func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(4096)
 
 	logCh := xlog.Subscribe()
 	defer xlog.Unsubscribe(logCh)
@@ -631,7 +714,9 @@ func (s *Server) handleStreamLogs(w http.ResponseWriter, r *http.Request) {
 			if levelFilter != xlog.DEBUG && entry.Level < levelFilter {
 				continue
 			}
-			conn.WriteJSON(entry)
+			if err := writeWS(conn, entry); err != nil {
+				return
+			}
 		case <-done:
 			return
 		}
@@ -644,6 +729,7 @@ func (s *Server) handleStreamQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(4096)
 
 	queryCh := s.resolver.Subscribe()
 	defer s.resolver.Unsubscribe(queryCh)
@@ -660,7 +746,9 @@ func (s *Server) handleStreamQueries(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
-			conn.WriteJSON(ql)
+			if err := writeWS(conn, ql); err != nil {
+				return
+			}
 		case <-done:
 			return
 		}
@@ -722,4 +810,11 @@ func dnsStringToType(s string) uint16 {
 	default:
 		return dns.TypeA
 	}
+}
+
+func writeWS(conn *websocket.Conn, v interface{}) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	return conn.WriteJSON(v)
 }
