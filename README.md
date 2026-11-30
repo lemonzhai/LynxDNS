@@ -44,7 +44,7 @@
 3. 登录 LuCI，打开「服务 → LynxDNS」。首次使用时，在服务管理页点击「初始化控制台」，设置独立的管理员密码。已有控制台密码在升级后继续使用。
 4. 在接管 DNS 前，从你的电脑向 `路由器IP:5334` 发起一次测试，例如 `dig @192.0.2.1 -p 5334 example.com`（把示例地址换成路由器 IP）。LynxDNS 默认不修改 DHCP 或防火墙，也不会自动替换系统 DNS；验证后再按网络拓扑调整 DNS 转发。
 
-安装器需要 LuCI 兼容层、`nixio`、`jsonc`、`curl`、`uci`、`tar`、`gzip`、`sha256sum` 和 `jsonfilter`。常见架构可自动识别；若提示需要手动选择，请查看以下命令的帮助和对应版本的发行说明。MIPS 需要同时确认字节序和浮点 ABI，不能只凭设备型号猜测。
+安装前用 `df -h /tmp /etc` 检查空间。多架构包解压会使用 `/tmp`，上传文件后建议仍有至少 200 MiB 可用；覆盖安装还需为 `/etc/lynxdns-backups/` 预留备份空间。安装器需要 LuCI 兼容层、`nixio`、`jsonc`、`curl`、`uci`、`tar`、`gzip`、`sha256sum` 和 `jsonfilter`。常见架构可自动识别；若提示需要手动选择，请查看以下命令的帮助和对应版本的发行说明。MIPS 需要同时确认字节序和浮点 ABI，不能只凭设备型号猜测。
 
 ```sh
 sh /tmp/lynxdns_1.0.4_all_luci.run --help

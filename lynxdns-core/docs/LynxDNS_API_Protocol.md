@@ -10,7 +10,7 @@
 
 ## 一、概述
 
-> 本文描述 LuCI 使用的内部 API（/api/v1）。独立 Web 控制台使用单独的会话与路由，见 [控制台 OpenAPI](../../docs/web-api.yaml)。此处的请求与响应示例可能省略新增字段；默认端口和密钥请以实际 YAML 为准。
+> 本文描述 LuCI 使用的内部 API（`/api/v1`）。独立 Web 控制台使用单独的会话与路由，见 [控制台 OpenAPI](../../docs/web-api.yaml)。此处的请求与响应示例可能省略新增字段；默认端口和密钥请以实际 YAML 为准。
 
 LynxDNS 内核采用 **RESTful API + WebSocket 双通道通讯架构**，内核运行后启动 HTTP API Server，前端（luci-app-lynxdns）通过 HTTP 请求进行配置管理和状态查询，通过 WebSocket 接收实时日志和 DNS 查询流。
 

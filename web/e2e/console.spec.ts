@@ -805,9 +805,14 @@ test('query log keeps long timings separate and shares wide-screen space among t
     const table=el.closest('table')!, board=table.parentElement!;
     const cells=Array.from(el.querySelectorAll('td'),td=>{
       const container=td.firstElementChild!;
-      const text=document.createRange();text.selectNodeContents(container);
-      const {left,right}=text.getBoundingClientRect();
-      return {left,right,width:td.getBoundingClientRect().width,visible:container.scrollWidth<=container.clientWidth};
+      const clip=container.matches('.truncate')?container:container.querySelector('.truncate');
+      const text=document.createRange();text.selectNodeContents(clip??container);
+      const box=text.getBoundingClientRect();
+      const clippingBox=clip?.getBoundingClientRect();
+      // Range reports the entire text even when a platform font triggers ellipsis.
+      const left=clippingBox?Math.max(box.left,clippingBox.left):box.left;
+      const right=clippingBox?Math.min(box.right,clippingBox.right):box.right;
+      return {left,right,width:td.getBoundingClientRect().width,visible:!clip||clip.scrollWidth<=clip.clientWidth};
     });
     return {cells,overflow:board.scrollWidth-board.clientWidth, upstreamStart:(cells[7].left-table.getBoundingClientRect().left)/table.getBoundingClientRect().width};
   });

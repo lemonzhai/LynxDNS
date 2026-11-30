@@ -34,3 +34,9 @@ jobs:
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./cmd/lynxdns
         working-directory: lynxdns-core
       - run: python scripts/build-console-release.py --version 0.0.0 --output /tmp/lynxdns-release --skip-web-build
+      - name: Validate release packaging
+        run: |
+          sh -n scripts/openwrt-installer.sh
+          cd /tmp/lynxdns-release
+          sha256sum -c SHA256SUMS
+          sh lynxdns_x86_64.run --help
