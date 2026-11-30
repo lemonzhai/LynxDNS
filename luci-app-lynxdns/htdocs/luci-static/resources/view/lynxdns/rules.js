@@ -1,22 +1,12 @@
 'use strict';
 'require view';
+'require view.lynxdns.ui as app';
 'require ui';
 
 var apiBase;
 
 function apiCall(method, path, data) {
-	return new Promise(function(resolve) {
-		var xhr = new XMLHttpRequest();
-		xhr.open(method, apiBase + path, true);
-		if (data) xhr.setRequestHeader('Content-Type', 'application/json');
-		xhr.onreadystatechange = function() {
-			if (xhr.readyState === 4) {
-				try { resolve(JSON.parse(xhr.responseText || '{}')); }
-				catch (e) { resolve({ code: 500, message: '解析错误' }); }
-			}
-		};
-		xhr.send(data ? JSON.stringify(data) : null);
-	});
+	return app.request(apiBase, method, path, data);
 }
 
 function apiGet(p) { return apiCall('GET', p, null); }
@@ -24,13 +14,7 @@ function apiPost(p, d) { return apiCall('POST', p, d); }
 function apiPut(p, d) { return apiCall('PUT', p, d); }
 function apiDelete(p) { return apiCall('DELETE', p, null); }
 
-function showToast(msg) {
-	var existing = document.querySelectorAll('.lynxdns-toast');
-	existing.forEach(function(el) { el.remove(); });
-	var t = E('div', { 'class': 'lynxdns-toast' }, msg);
-	document.body.appendChild(t);
-	setTimeout(function() { if (t.parentNode) t.remove(); }, 2500);
-}
+function showToast(msg) { app.toast(msg); }
 
 var ruleTypes = {
 	remote: '远程解析',
@@ -54,42 +38,29 @@ return view.extend({
 	},
 
 	render: function(data) {
-		if (!document.querySelector('link[href*="lynxdns.css"]')) {
-			document.head.appendChild(E('link', { 'rel': 'stylesheet', 'type': 'text/css', 'href': '/luci-static/lynxdns.css' }));
-		}
+
 		var resp = data || {};
 		var rawRules = (resp.code === 0 && resp.data) ? resp.data.rules : null;
 		var rules = Array.isArray(rawRules) ? rawRules : [];
 
-		var m = E('div', { 'class': 'cbi-map' }, [
-			E('div', { 'class': 'cbi-map-descr' }, '管理自定义 DNS 路由规则，优先级高于 GeoSite/GeoIP 规则。')
-		]);
+		var m = E('div', { 'class': 'cbi-map lynxdns-page-rules' });
 
-		var priorityInfo = E('div', { 'class': 'priority-info', 'style': 'margin-top:20px' }, [
-			E('strong', {}, '规则优先级（从高到低）：'),
-			E('ol', {}, [
-				E('li', {}, [E('strong', { 'class': 'priority-color-remote' }, '自定义规则'), '（本页面） - 最高优先级']),
-				E('li', {}, [E('span', { 'class': 'priority-color-adblock' }, '广告过滤规则'), ' - 广告拦截分类']),
-				E('li', {}, [E('span', { 'class': 'priority-color-geosite' }, 'GeoSite 规则'), ' - 基于域名的路由']),
-				E('li', {}, [E('span', { 'class': 'priority-color-geoip' }, 'GeoIP 规则'), ' - 基于 IP 的路由']),
-				E('li', {}, [E('span', { 'class': 'priority-color-default' }, '默认策略'), ' - 最低优先级回退'])
-			])
-		]);
-		m.appendChild(priorityInfo);
 
 		var tableContainer = E('div', { 'id': 'rules-table' });
 		m.appendChild(tableContainer);
 
 		var addBtn = E('button', {
 			'class': 'cbi-button cbi-button-add important',
-			'type': 'button',
-			'style': 'margin-bottom:15px'
+			'type': 'button'
 		}, '添加规则');
 		addBtn.addEventListener('click', function() { showRuleModal(null, refreshTable); });
-		m.appendChild(addBtn);
+		var search = E('input', { type: 'search', 'class': 'cbi-input-text', 'aria-label': '搜索规则', placeholder: '搜索域名或目标' });
+		search.addEventListener('input', renderTable);
+		m.insertBefore(E('div', { 'class': 'lynxdns-toolbar' }, [search, addBtn]), tableContainer);
 
 		function refreshTable() {
 			apiGet('/rules').then(function(r) {
+				if (r.code !== 0) { showToast('加载失败：' + r.message); return; }
 				var raw = (r.code === 0 && r.data) ? r.data.rules : null;
 				rules = Array.isArray(raw) ? raw : [];
 				renderTable();
@@ -99,9 +70,10 @@ return view.extend({
 		function renderTable() {
 			while (tableContainer.firstChild) tableContainer.removeChild(tableContainer.firstChild);
 
-			if (rules.length === 0) {
-				tableContainer.appendChild(E('div', { 'class': 'cbi-section-descr' },
-					'暂无自定义规则。点击「添加规则」创建新规则。'));
+			var filtered = rules.filter(function(rule) { return (rule.domain + ' ' + (rule.target || '')).toLowerCase().indexOf(search.value.trim().toLowerCase()) >= 0; });
+			if (filtered.length === 0) {
+				tableContainer.appendChild(E('div', { 'class': 'lynxdns-empty', 'role': 'status' },
+					'暂无规则'));
 				return;
 			}
 
@@ -124,7 +96,7 @@ return view.extend({
 			});
 
 			var tbody = E('tbody');
-			rules.forEach(function(rule, idx) {
+			filtered.forEach(function(rule, idx) {
 				var typeLabel = ruleTypes[rule.type] || rule.type;
 				var editBtn = E('button', {
 					'class': 'cbi-button cbi-button-edit',
@@ -134,7 +106,7 @@ return view.extend({
 				editBtn.addEventListener('click', function() { showRuleModal(rule, refreshTable); });
 
 				var deleteBtn = E('button', {
-					'class': 'cbi-button btn-rule-delete',
+					'class': 'cbi-button cbi-button-remove',
 					'type': 'button',
 					'style': 'margin-right:4px;font-size:11px;padding:2px 6px'
 				}, '删除');
@@ -142,7 +114,7 @@ return view.extend({
 					ev.preventDefault();
 					ev.stopPropagation();
 					if (confirm('确定要删除此规则吗？')) {
-						apiCall('DELETE', '/rule?id=' + rule.id).then(function() { refreshTable(); });
+						apiCall('DELETE', '/rule?id=' + rule.id).then(function(resp) { if (resp.code === 0) { refreshTable(); showToast('已删除'); } else showToast('删除失败：' + resp.message); });
 					}
 				});
 
@@ -163,12 +135,16 @@ return view.extend({
 		}
 
 		function createInlineToggle(rule) {
-			var cb = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox' });
+			var cb = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox', 'aria-label': '启用规则 ' + rule.domain });
 			if (rule.enabled) cb.checked = true;
 			cb.addEventListener('change', function() {
+				var previousEnabled = rule.enabled;
+				rule.enabled = cb.checked;
+				cb.disabled = true;
 				apiPut('/rule?id=' + rule.id, { enabled: cb.checked }).then(function(r) {
+					cb.disabled = false;
 					if (r.code !== 0) {
-						cb.checked = !cb.checked;
+						rule.enabled = previousEnabled; cb.checked = previousEnabled;
 						showToast('切换失败：' + (r.message || ''));
 					}
 				});
@@ -211,11 +187,11 @@ return view.extend({
 			var domainFieldDiv = E('div', { 'class': 'cbi-value-field' });
 
 			var formatSelect = E('select', {
-				'class': 'cbi-input-select',
-				'style': 'width:100%;margin-bottom:4px'
+				'class': 'cbi-input-select', 'aria-label': '匹配方式',
+				'style': 'width:100%;margin-bottom:8px'
 			});
 			domainFormats.forEach(function(f) {
-				var opt = E('option', { 'value': f.prefix }, f.label + ' - ' + f.desc);
+				var opt = E('option', { 'value': f.prefix }, f.label);
 				if (rule && rule.domain && rule.domain.indexOf(f.prefix) === 0 && f.prefix) {
 					opt.selected = true;
 				} else if (rule && rule.domain && !rule.domain.startsWith('.') && !rule.domain.startsWith('*.') &&
@@ -228,24 +204,12 @@ return view.extend({
 
 			var domainInput = E('input', {
 				'type': 'text', 'class': 'cbi-input-text',
-				'value': rule ? rule.domain : '',
+				'value': rule ? rule.domain : '', 'required': true, 'aria-label': '域名',
 				'placeholder': '例如 google.com',
 				'style': 'width:100%'
 			});
 			domainFieldDiv.appendChild(domainInput);
 
-			var formatHelpDiv = E('div', { 'class': 'domain-format-help' }, [
-				E('div', {}, [
-					E('code', {}, 'google.com'), ' = 精确匹配 | ',
-					E('code', {}, '.google.com'), ' = 后缀匹配 | ',
-					E('code', {}, '*.google.com'), ' = 通配符'
-				]),
-				E('div', {}, [
-					E('code', {}, 'regexp:^ads.*\\.com$'), ' = 正则 | ',
-					E('code', {}, 'keyword:google'), ' = 关键词'
-				])
-			]);
-			domainFieldDiv.appendChild(formatHelpDiv);
 
 			domainRow.appendChild(domainFieldDiv);
 			form.appendChild(domainRow);
@@ -262,7 +226,7 @@ return view.extend({
 			var targetInput = E('input', {
 				'type': 'text', 'class': 'cbi-input-text',
 				'value': rule ? rule.target : '',
-				'placeholder': '目标 IP 地址（仅重定向类型需要）',
+				'placeholder': '192.0.2.1',
 				'style': 'width:100%'
 			});
 			var targetRow = E('div', { 'class': 'cbi-value', 'id': 'target-row' }, [
@@ -270,10 +234,13 @@ return view.extend({
 				E('div', { 'class': 'cbi-value-field' }, [targetInput])
 			]);
 			targetRow.style.display = (rule && rule.type === 'redirect') ? '' : 'none';
+			targetInput.disabled = !(rule && rule.type === 'redirect');
+			targetInput.required = true;
 			form.appendChild(targetRow);
 
 			typeSelect.addEventListener('change', function() {
 				targetRow.style.display = (typeSelect.value === 'redirect') ? '' : 'none';
+				targetInput.disabled = typeSelect.value !== 'redirect';
 			});
 
 			var enabledCb = E('input', { 'type': 'checkbox', 'class': 'cbi-input-checkbox' });
@@ -286,11 +253,12 @@ return view.extend({
 			var btnRow = E('div', { 'class': 'lynxdns-modal-btn-row' });
 
 			var cancelBtn = E('button', { 'class': 'cbi-button lynxdns-modal-btn-cancel', 'type': 'button' }, '取消');
-			cancelBtn.addEventListener('click', function() { document.body.removeChild(modal); });
+			cancelBtn.addEventListener('click', function() { close(); });
 			btnRow.appendChild(cancelBtn);
 
-			var saveBtn = E('button', { 'class': 'cbi-button lynxdns-modal-btn-save', 'type': 'button' }, '保存');
+			var saveBtn = E('button', { 'class': 'cbi-button cbi-button-save', 'type': 'button' }, '保存');
 			saveBtn.addEventListener('click', function() {
+				if (!app.validate(form)) return;
 				var rawDomain = domainInput.value.trim();
 				if (!rawDomain) {
 					showToast('域名不能为空。');
@@ -317,7 +285,7 @@ return view.extend({
 
 				promise.then(function(r) {
 					if (r.code === 0) {
-						document.body.removeChild(modal);
+						close();
 						onSave();
 						showToast(isEdit ? '规则已更新。' : '规则已添加。');
 					} else {
@@ -329,9 +297,15 @@ return view.extend({
 			form.appendChild(btnRow);
 			modal.appendChild(form);
 			document.body.appendChild(modal);
+			var close = app.dialog(modal, form);
+			form.addEventListener('keydown', function(ev) { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') { ev.preventDefault(); if (!saveBtn.disabled) saveBtn.click(); } });
 		}
 
 		renderTable();
-		return m;
-	}
+		if (resp.code !== 0) app.block(m, '无法加载规则，请刷新后重试');
+		return app.mount(m, '自定义规则');
+	},
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
 });

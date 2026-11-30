@@ -15,7 +15,7 @@ const (
 
 // 熔断器配置常量（初版硬编码，后续可配置化）。
 const (
-	failThreshold = 5              // 连续失败多少次触发熔断
+	failThreshold = 5                // 连续失败多少次触发熔断
 	cooldown      = 10 * time.Second // 熔断后冷却多久进入 half-open
 )
 
@@ -59,10 +59,10 @@ func NewBreaker() *Breaker {
 
 // AllowRequest 判断是否放行请求。
 //
-// - closed：放行。
-// - open：若冷却时间已过，迁移到 half-open 并放行（本次为探针）；
-//   否则拒绝。
-// - half-open：放行（探针请求）。
+//   - closed：放行。
+//   - open：若冷却时间已过，迁移到 half-open 并放行（本次为探针）；
+//     否则拒绝。
+//   - half-open：放行（探针请求）。
 //
 // 不返回 error，内部 recover 兜底。
 func (b *Breaker) AllowRequest() bool {
@@ -76,7 +76,7 @@ func (b *Breaker) AllowRequest() bool {
 	case StateClosed:
 		return true
 	case StateHalfOpen:
-		return true
+		return false
 	case StateOpen:
 		// 检查冷却时间，可能迁移到 half-open
 		b.mu.Lock()
@@ -84,7 +84,7 @@ func (b *Breaker) AllowRequest() bool {
 
 		// 双重检查，防止并发竞争
 		if atomic.LoadInt32(&b.state) != StateOpen {
-			return true
+			return atomic.LoadInt32(&b.state) == StateClosed
 		}
 
 		openedAt := atomic.LoadInt64(&b.openedAt)
@@ -163,5 +163,14 @@ func (b *Breaker) Snapshot() BreakerSnapshot {
 		CurrentState: name,
 		TripCount:    atomic.LoadInt64(&b.trips),
 		RecoverCount: atomic.LoadInt64(&b.recovers),
+	}
+}
+
+// CancelProbe releases an abandoned half-open request without counting it as a failure.
+func (b *Breaker) CancelProbe() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if atomic.LoadInt32(&b.state) == StateHalfOpen {
+		atomic.StoreInt32(&b.state, StateOpen)
 	}
 }

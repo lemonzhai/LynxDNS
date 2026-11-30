@@ -1,25 +1,16 @@
 'use strict';
 'require view';
+'require view.lynxdns.ui as app';
 'require ui';
 'require uci';
 
 var apiBase;
 var concurrencyInput, idleTimeoutInput, cacheSizeInput, leakModeSelect, logLevelSelect, logFileInput, retentionSelect, queryLevelSelect, cacheLogIntervalInput, logMaxSizeInput;
+var savedLeakMode;
 var listenAddrInput, listenPortInput, apiAddrInput, apiPortInput, apiSecretInput;
 
 function apiCall(method, path, data) {
-	return new Promise(function(resolve) {
-		var xhr = new XMLHttpRequest();
-		xhr.open(method, apiBase + path, true);
-		if (data) xhr.setRequestHeader('Content-Type', 'application/json');
-		xhr.onreadystatechange = function() {
-			if (xhr.readyState === 4) {
-				try { resolve(JSON.parse(xhr.responseText || '{}')); }
-				catch (e) { resolve({ code: 500, message: '解析错误' }); }
-			}
-		};
-		xhr.send(data ? JSON.stringify(data) : null);
-	});
+	return app.request(apiBase, method, path, data);
 }
 
 function apiGet(p) { return apiCall('GET', p, null); }
@@ -36,13 +27,7 @@ function fieldRow(label, content, description) {
 	]);
 }
 
-function showToast(msg) {
-	var existing = document.querySelectorAll('.lynxdns-toast');
-	existing.forEach(function(el) { el.remove(); });
-	var t = E('div', { 'class': 'lynxdns-toast' }, msg);
-	document.body.appendChild(t);
-	setTimeout(function() { if (t.parentNode) t.remove(); }, 2500);
-}
+function showToast(msg) { app.toast(msg); }
 
 return view.extend({
 	load: function() {
@@ -56,9 +41,7 @@ return view.extend({
 	},
 
 	render: function(data) {
-		if (!document.querySelector('link[href*="lynxdns.css"]')) {
-			document.head.appendChild(E('link', { 'rel': 'stylesheet', 'type': 'text/css', 'href': '/luci-static/lynxdns.css' }));
-		}
+
 		var config = (data[1] && data[1].code === 0) ? data[1].data : {};
 		var wsCfg = (data[2] && data[2].code === 0) ? data[2].data : {};
 		var retentionResp = data[3] || {};
@@ -69,65 +52,56 @@ return view.extend({
 		var adFilter = adv.ad_filter || {};
 		var log = config.log || {};
 
-		var m = E('div', { 'class': 'cbi-map' }, [
-			E('div', { 'class': 'cbi-map-descr' }, '调整 DNS 解析性能参数、缓存策略和安全防护设置。')
-		]);
+		var m = E('div', { 'class': 'cbi-map lynxdns-page-advanced' });
 
 		var section = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, '高级设置')
+			E('legend', {}, '性能与防护')
 		]);
 
 		var serverConfig = config.server || {};
 		var serverFieldset = E('fieldset', { 'class': 'cbi-section', 'style': 'margin-bottom:16px' }, [
-			E('legend', {}, 'DNS 服务设置'),
-			E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, 'LynxDNS 服务设置')
+			E('legend', {}, 'DNS 服务设置')
 		]);
 		listenAddrInput = E('input', {
 			'type': 'text', 'class': 'cbi-input-text',
 			'value': serverConfig.listen_addr || '0.0.0.0'
 		});
-		serverFieldset.appendChild(fieldRow('监听地址', listenAddrInput,
-			'DNS 服务监听的网络接口地址，默认 0.0.0.0 表示监听所有接口'));
+		serverFieldset.appendChild(fieldRow('监听地址', listenAddrInput));
 		listenPortInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
 			'value': serverConfig.listen_port || 5334,
 			'min': '1', 'max': '65535'
 		});
-		serverFieldset.appendChild(fieldRow('监听端口', listenPortInput,
-			'DNS 服务监听的端口号，默认 5334'));
+		serverFieldset.appendChild(fieldRow('监听端口', listenPortInput));
 		m.appendChild(serverFieldset);
 
-		section.appendChild(E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, '性能调优'));
+		section.appendChild(E('h3', {}, '性能调优'));
 		concurrencyInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': adv.concurrency || 3, 'min': '1', 'max': '10'
+			'value': adv.concurrency || 3, 'min': '1', 'max': '64'
 		});
-		section.appendChild(fieldRow('DNS 并发数', concurrencyInput,
-			'同时向上游 DNS 服务器发起查询的数量，增大可提高响应速度但会增加负载。'));
+		section.appendChild(fieldRow('DNS 并发数', concurrencyInput));
 
 		idleTimeoutInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': adv.idle_timeout || 30, 'min': '5', 'max': '300'
+			'value': adv.idle_timeout || 30, 'min': '1', 'max': '300'
 		});
-		section.appendChild(fieldRow('空闲超时 (秒)', idleTimeoutInput,
-			'DoH/TCP/DoT 连接的保活时间，超时后自动断开空闲连接。'));
+		section.appendChild(fieldRow('空闲超时 (秒)', idleTimeoutInput));
 
-		section.appendChild(E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, 'DNS 缓存'));
+		section.appendChild(E('h3', {}, 'DNS 缓存'));
 		var cacheEnabledSwitch = E('input', { 'type': 'checkbox', 'id': 'cb-cache' });
 		if (cache.enabled !== false) cacheEnabledSwitch.checked = true;
 		section.appendChild(fieldRow('启用缓存', cacheEnabledSwitch));
 
 		cacheSizeInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': cache.size || 4096, 'min': '256', 'max': '65536'
+			'value': cache.size || 4096, 'min': '1', 'max': '1000000'
 		});
-		section.appendChild(fieldRow('缓存容量', cacheSizeInput,
-			'DNS 缓存条目的最大数量，使用 LRU 算法淘汰过期条目。'));
+		section.appendChild(fieldRow('缓存容量', cacheSizeInput));
 
 		var lazySwitch = E('input', { 'type': 'checkbox', 'id': 'cb-lazy' });
 		if (cache.lazy !== false) lazySwitch.checked = true;
-		section.appendChild(fieldRow('惰性缓存', lazySwitch,
-			'启用后，过期缓存结果会立即返回给客户端，同时在后台刷新。可提高响应速度但可能返回过期数据。'));
+		section.appendChild(fieldRow('惰性缓存', lazySwitch, '可能返回过期数据。'));
 
 		var clearCacheBtn = E('button', {
 			'class': 'cbi-button cbi-button-remove',
@@ -136,6 +110,7 @@ return view.extend({
 		clearCacheBtn.addEventListener('click', function() {
 			if (confirm('确定要清除所有 DNS 缓存吗？')) {
 				apiDelete('/dns_cache').then(function(resp) {
+					if (resp.code !== 0) { showToast('清除失败：' + resp.message); return; }
 					var cleared = (resp.code === 0 && resp.data)
 						? resp.data.cleared_entries || 0
 						: 0;
@@ -145,34 +120,49 @@ return view.extend({
 		});
 		section.appendChild(fieldRow('DNS 缓存', clearCacheBtn));
 
-		section.appendChild(E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, '广告拦截'));
+		section.appendChild(E('h3', {}, '广告拦截'));
 		var adFilterEnabledSwitch = E('input', { 'type': 'checkbox', 'id': 'cb-adfilter' });
 		if (adFilter.enabled !== false) adFilterEnabledSwitch.checked = true;
-		section.appendChild(fieldRow('启用广告拦截', adFilterEnabledSwitch,
-			'启用后，DNS 查询将匹配广告过滤规则（AdGuard 过滤规则和 GeoSite 广告分类域名），匹配的域名将被拦截。关闭后所有域名查询将正常通过。'));
+		section.appendChild(fieldRow('启用广告拦截', adFilterEnabledSwitch));
 
-		section.appendChild(E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, 'DNS 防泄漏'));
-		var leakEnabledSwitch = E('input', { 'type': 'checkbox', 'id': 'cb-leak' });
-		if (leak.enabled !== false) leakEnabledSwitch.checked = true;
-		section.appendChild(fieldRow('启用防泄漏', leakEnabledSwitch));
-
-		leakModeSelect = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': 'standard' }, '标准模式'),
-			E('option', { 'value': 'strict' }, '严格模式'),
-			E('option', { 'value': 'loose' }, '宽松模式')
+		section.appendChild(E('h3', {}, 'DNS 防泄漏'));
+		savedLeakMode = ['standard', 'strict', 'loose'].indexOf(leak.mode) !== -1 ? leak.mode : 'loose';
+		leakModeSelect = E('select', {
+			'class': 'cbi-input-select', id: 'lynxdns-leak-mode', 'aria-describedby': 'lynxdns-leak-note'
+		}, [
+			E('option', { value: 'off' }, '关闭'),
+			E('option', { value: 'loose' }, '宽松模式'),
+			E('option', { value: 'standard' }, '标准模式'),
+			E('option', { value: 'strict' }, '严格模式')
 		]);
-		leakModeSelect.value = leak.mode || 'loose';
-		var leakDesc = E('div', { 'class': 'cbi-value-description' });
-		leakDesc.innerHTML = '标准模式：匹配国外 → 远程 DNS，匹配国内 → 国内 DNS，未匹配任何 → 远程 DNS。<br>严格模式：匹配国外 → 远程 DNS，匹配国内 → 国内 DNS，未匹配任何 → 拦截 (NXDOMAIN)。<br>宽松模式：匹配国内 → 国内 DNS，匹配国外 → 远程 DNS，未匹配任何 → 默认 DNS';
-		var leakChildren = [leakModeSelect, leakDesc];
+		leakModeSelect.value = leak.enabled === false ? 'off' : savedLeakMode;
+		var modeNotes = {
+			off: '不拦截未匹配的域名；这些域名使用默认 DNS。',
+			standard: '同时匹配国内和远程分类时优先远程。未匹配规则的公网域名使用远程 DNS。',
+			strict: '同时匹配国内和远程分类时优先远程。未匹配规则的公网域名会被拦截（NXDOMAIN），可能导致部分网站打不开。',
+			loose: '同时匹配国内和远程分类时优先国内。未匹配规则的域名使用默认 DNS。'
+		};
+		var modeNote = E('p');
+		var modeCondition = E('p');
+		var leakDesc = E('div', {
+			id: 'lynxdns-leak-note', 'class': 'lynxdns-leak-note', 'aria-live': 'polite', 'aria-atomic': 'true'
+		}, [modeNote, modeCondition]);
+		function updateLeakNote() {
+			var mode = leakModeSelect.value;
+			modeNote.textContent = modeNotes[mode];
+			modeNote.toggleAttribute('data-warning', mode === 'strict');
+			modeCondition.textContent = (mode === 'standard' || mode === 'strict')
+				? '国内和远程两组 GeoSite 分类都要有数据，否则未匹配的域名仍用默认 DNS。' : '';
+		}
+		leakModeSelect.addEventListener('change', updateLeakNote);
+		updateLeakNote();
 		section.appendChild(E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, '防护模式'),
-			E('div', { 'class': 'cbi-value-field' }, leakChildren)
+			E('label', { 'class': 'cbi-value-title', 'for': leakModeSelect.id }, '防护模式'),
+			E('div', { 'class': 'cbi-value-field' }, [leakModeSelect, leakDesc])
 		]));
 
 		var apiFieldset = E('fieldset', { 'class': 'cbi-section', 'style': 'margin-bottom:16px' }, [
-			E('legend', {}, 'API 接口设置'),
-			E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, 'API 接口设置')
+			E('legend', {}, 'API 接口设置')
 		]);
 		var apiCfg = config.api || {};
 		apiAddrInput = E('input', {
@@ -182,18 +172,17 @@ return view.extend({
 		apiFieldset.appendChild(fieldRow('API 地址', apiAddrInput));
 		apiPortInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': apiCfg.port || wsCfg.port || '5335'
+			'value': apiCfg.port || wsCfg.port || '5335', 'min': '1', 'max': '65535'
 		});
 		apiFieldset.appendChild(fieldRow('API 端口', apiPortInput));
 		apiSecretInput = E('input', {
 			'type': 'password', 'class': 'cbi-input-text',
-			'value': apiCfg.secret || wsCfg.secret || ''
+			'value': ''
 		});
-		apiFieldset.appendChild(fieldRow('API 密钥', apiSecretInput,
-			'首次启动时自动生成随机密钥。修改后将更新到核心服务和 UCI 配置，留空表示使用当前密钥。'));
+		apiFieldset.appendChild(fieldRow('API 密钥', apiSecretInput, '留空保留当前密钥。'));
 		m.appendChild(apiFieldset);
 
-		section.appendChild(E('h3', { 'style': 'font-size:14px;margin:0;padding:15px;border-bottom:1px solid #ddd;box-sizing:border-box;height:46px;border-bottom-left-radius:6px;border-bottom-right-radius:6px' }, '日志设置'));
+		section.appendChild(E('h3', {}, '日志设置'));
 		logLevelSelect = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': 'debug' }, 'Debug（调试）'),
 			E('option', { 'value': 'info' }, 'Info（信息）'),
@@ -201,25 +190,22 @@ return view.extend({
 			E('option', { 'value': 'error' }, 'Error（错误）')
 		]);
 		logLevelSelect.value = ['debug', 'info', 'warn', 'error'].indexOf(log.level) >= 0 ? log.level : 'info';
-		section.appendChild(fieldRow('日志级别', logLevelSelect,
-			'系统日志输出的详细程度。Debug 输出最详细，Error 仅输出错误信息。'));
+		section.appendChild(fieldRow('日志级别', logLevelSelect));
 
 		queryLevelSelect = E('select', { 'class': 'cbi-input-select' }, [
-			E('option', { 'value': 'off' }, '关闭（不输出查询日志）'),
-			E('option', { 'value': 'info' }, '信息（输出所有查询日志）'),
-			E('option', { 'value': 'debug' }, '调试（输出详细调试信息）')
+			E('option', { 'value': 'off' }, '关闭'),
+			E('option', { 'value': 'info' }, '信息'),
+			E('option', { 'value': 'debug' }, '调试')
 		]);
 		queryLevelSelect.value = ['off', 'info', 'debug'].indexOf(log.query_level) >= 0 ? log.query_level : 'info';
-		section.appendChild(fieldRow('查询日志级别', queryLevelSelect,
-			'DNS 查询日志的独立控制。关闭后不再输出查询日志到终端和文件，可显著降低长时间运行的性能开销。'));
+		section.appendChild(fieldRow('查询日志级别', queryLevelSelect));
 
 		cacheLogIntervalInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
 			'value': log.cache_log_interval || 0,
 			'min': '0', 'max': '3600'
 		});
-		section.appendChild(fieldRow('缓存命中日志限流 (秒)', cacheLogIntervalInput,
-			'同一域名同一类型的缓存命中日志在指定秒数内仅记录首次。0 表示不限流。建议设为 10-60 秒以大幅减少日志量。'));
+		section.appendChild(fieldRow('缓存命中日志限流 (秒)', cacheLogIntervalInput, '0 表示不限流。'));
 
 		retentionSelect = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { 'value': '3600' }, '1 小时'),
@@ -231,24 +217,21 @@ return view.extend({
 			E('option', { 'value': '2592000' }, '30 天')
 		]);
 		retentionSelect.value = (retention && retention.seconds) ? String(retention.seconds) : '604800';
-		section.appendChild(fieldRow('保存时长', retentionSelect,
-			'日志文件的最大保存时间，超过此时间的日志将被自动清理。'));
+		section.appendChild(fieldRow('保存时长', retentionSelect));
 
 		logFileInput = E('input', {
 			'type': 'text', 'class': 'cbi-input-text',
 			'value': log.file || '/var/log/lynxdns.log',
 			'placeholder': '/var/log/lynxdns.log'
 		});
-		section.appendChild(fieldRow('日志文件路径', logFileInput,
-			'日志文件的保存路径。默认：/var/log/lynxdns.log'));
+		section.appendChild(fieldRow('日志文件路径', logFileInput));
 
 		logMaxSizeInput = E('input', {
 			'type': 'number', 'class': 'cbi-input-text',
-			'value': log.max_size || 10,
+			'value': log.max_size == null ? 10 : log.max_size,
 			'min': '0', 'max': '1024'
 		});
-		section.appendChild(fieldRow('日志文件大小限制 (MB)', logMaxSizeInput,
-			'日志文件超过此大小后自动轮转（旧文件重命名为 .1 后缀）。0 表示不轮转，默认 10MB。'));
+		section.appendChild(fieldRow('日志文件大小限制 (MB)', logMaxSizeInput, '0 表示不轮转。'));
 
 		var reloadBtn = E('button', {
 			'class': 'cbi-button cbi-button-apply',
@@ -265,10 +248,16 @@ return view.extend({
 
 		m.appendChild(section);
 
-		return m;
+		if (!data[1] || data[1].code !== 0 || retentionResp.code !== 0) app.block(m);
+		m.lynxdnsSave = this.saveSettings.bind(this);
+		return app.mount(m, '高级设置');
 	},
 
-	handleSaveApply: function(ev) {
+	saveSettings: function(ev) {
+		if (!app.validate()) return Promise.resolve();
+		var required = [listenAddrInput, listenPortInput, apiAddrInput, apiPortInput, concurrencyInput, idleTimeoutInput, cacheSizeInput, logMaxSizeInput, cacheLogIntervalInput];
+		required.forEach(function(field) { field.required = true; });
+		if (!app.validate()) return Promise.resolve();
 		var patchData = {
 			server: {
 				listen_addr: listenAddrInput.value,
@@ -287,8 +276,8 @@ return view.extend({
 					lazy: document.getElementById('cb-lazy').checked
 				},
 				leak_protection: {
-					enabled: document.getElementById('cb-leak').checked,
-					mode: leakModeSelect.value
+					enabled: leakModeSelect.value !== 'off',
+					mode: leakModeSelect.value === 'off' ? savedLeakMode : leakModeSelect.value
 				},
 				ad_filter: {
 					enabled: document.getElementById('cb-adfilter').checked
@@ -299,29 +288,37 @@ return view.extend({
 				file: logFileInput.value || '/var/log/lynxdns.log',
 				query_level: queryLevelSelect.value,
 				cache_log_interval: parseInt(cacheLogIntervalInput.value) || 0,
-				max_size: parseInt(logMaxSizeInput.value) || 10
+				max_size: parseInt(logMaxSizeInput.value)
 			}
 		};
-		apiPatch('/config', patchData).then(function(resp) {
+		if (apiSecretInput.value) patchData.api.secret = apiSecretInput.value;
+		return apiPatch('/config', patchData).then(function(resp) {
 			if (resp.code === 0) {
+				savedLeakMode = patchData.advanced.leak_protection.mode;
 				uci.set('lynxdns', 'api', 'addr', apiAddrInput.value);
 				uci.set('lynxdns', 'api', 'port', apiPortInput.value);
-				uci.set('lynxdns', 'api', 'secret', apiSecretInput.value);
-				uci.save();
-				uci.apply();
-				apiPost('/log_retention', { seconds: parseInt(retentionSelect.value) }).then(function(retResp) {
+				return uci.save().then(function() {
+					return uci.changes();
+				}).then(function(changes) {
+					if (changes.lynxdns && changes.lynxdns.length) return uci.apply();
+				}).then(function() {
+					return apiPost('/log_retention', { seconds: parseInt(retentionSelect.value) });
+				}).then(function(retResp) {
 					if (retResp.code !== 0) {
 						showToast('保存时长更新失败: ' + (retResp.message || ''));
+						return;
 					}
+					showToast('已保存。监听地址、端口或日志路径变更需重启服务。');
+				}).catch(function(err) {
+					showToast('核心配置已保存，但 UCI 同步或日志设置失败：' + err.message);
 				});
-				showToast('高级设置已保存并热加载完成。');
 			} else {
 				showToast('保存失败：' + (resp.message || '未知错误'));
 			}
 		});
 	},
 
-	handleSave: function(ev) {
-		return this.handleSaveApply(ev);
-	}
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
 });

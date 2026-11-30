@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	urlpkg "net/url"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -16,20 +19,22 @@ import (
 )
 
 type Updater struct {
-	geoMgr  *xgeodata.Manager
-	cron    *cron.Cron
-	cfg     updaterConfig
-	client  *http.Client
+	mu     sync.RWMutex
+	job    sync.Mutex
+	geoMgr *xgeodata.Manager
+	cron   *cron.Cron
+	cfg    updaterConfig
+	client *http.Client
 }
 
 type updaterConfig struct {
-	AutoUpdate       bool
-	UpdateCron       string
-	GeositeURL       string
-	GeositeBackupURL []string
-	GeoipURL         string
-	GeoipBackupURL   []string
-	AdFilterURL      string
+	AutoUpdate        bool
+	UpdateCron        string
+	GeositeURL        string
+	GeositeBackupURL  []string
+	GeoipURL          string
+	GeoipBackupURL    []string
+	AdFilterURL       string
 	AdFilterBackupURL []string
 }
 
@@ -68,6 +73,8 @@ func New(geoMgr *xgeodata.Manager, autoUpdate bool, cronExpr string, geositeURL 
 }
 
 func (u *Updater) Start() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if u.cron != nil {
 		u.cron.Start()
 		xlog.Info("GeoIP/GeoSite auto-updater started (cron: %s)", u.cfg.UpdateCron)
@@ -75,6 +82,8 @@ func (u *Updater) Start() {
 }
 
 func (u *Updater) Stop() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if u.cron != nil {
 		u.cron.Stop()
 		xlog.Info("GeoIP/GeoSite auto-updater stopped")
@@ -82,6 +91,8 @@ func (u *Updater) Stop() {
 }
 
 func (u *Updater) Reconfigure(autoUpdate bool, cronExpr string, geositeURL string, geositeBackupURL []string, geoipURL string, geoipBackupURL []string, adFilterURL string, adFilterBackupURL []string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
 	if u.cron != nil {
 		u.cron.Stop()
 		u.cron = nil
@@ -115,40 +126,71 @@ func (u *Updater) Reconfigure(autoUpdate bool, cronExpr string, geositeURL strin
 	}
 }
 
-func (u *Updater) UpdateAll() error {
+var ErrUpdateInProgress = errors.New("Geo data update already in progress")
+
+func (u *Updater) UpdateAll() error      { return u.UpdateTarget("all") }
+func (u *Updater) UpdateGeosite() error  { return u.UpdateTarget("geosite") }
+func (u *Updater) UpdateGeoip() error    { return u.UpdateTarget("geoip") }
+func (u *Updater) UpdateAdFilter() error { return u.UpdateTarget("ad_filter") }
+
+// StartUpdate publishes the queued cards before returning to the API caller.
+func (u *Updater) StartUpdate(target string) error {
+	targets, err := u.prepareUpdate(target)
+	if err != nil {
+		return err
+	}
+	go func() {
+		if err := u.runUpdate(targets); err != nil {
+			xlog.Error("geo update failed for %s: %v", target, err)
+		}
+	}()
+	return nil
+}
+
+func (u *Updater) prepareUpdate(target string) ([]string, error) {
+	var targets []string
+	switch strings.ToLower(target) {
+	case "all":
+		targets = []string{"geosite", "geoip", "ad_filter"}
+	case "geosite", "geoip", "ad_filter":
+		targets = []string{strings.ToLower(target)}
+	default:
+		return nil, fmt.Errorf("invalid update target: %s", target)
+	}
+	if !u.job.TryLock() {
+		return nil, ErrUpdateInProgress
+	}
+	for _, key := range targets {
+		u.geoMgr.SetProgress(key, &xgeodata.DownloadProgress{Target: key, Status: "pending"})
+	}
+	return targets, nil
+}
+
+func (u *Updater) runUpdate(targets []string) error {
+	defer u.job.Unlock()
 	var errs []error
-
-	if err := u.UpdateGeosite(); err != nil {
-		xlog.Warn("GeoSite update failed: %v", err)
-		errs = append(errs, err)
+	for _, target := range targets {
+		var urls []string
+		var path string
+		var load func(string) error
+		u.mu.RLock()
+		switch target {
+		case "geosite":
+			urls = buildURLList(u.cfg.GeositeURL, u.cfg.GeositeBackupURL)
+			path, load = u.geoMgr.GeositePath(), u.geoMgr.LoadGeosite
+		case "geoip":
+			urls = buildURLList(u.cfg.GeoipURL, u.cfg.GeoipBackupURL)
+			path, load = u.geoMgr.GeoipPath(), u.geoMgr.LoadGeoip
+		case "ad_filter":
+			urls = buildURLList(u.cfg.AdFilterURL, u.cfg.AdFilterBackupURL)
+			path, load = u.geoMgr.AdFilterPath(), u.geoMgr.LoadAdFilter
+		}
+		u.mu.RUnlock()
+		if err := u.updateWithFailover(target, urls, path, load); err != nil {
+			errs = append(errs, err)
+		}
 	}
-
-	if err := u.UpdateGeoip(); err != nil {
-		xlog.Warn("GeoIP update failed: %v", err)
-		errs = append(errs, err)
-	}
-
-	if err := u.UpdateAdFilter(); err != nil {
-		xlog.Warn("Ad filter update failed: %v", err)
-		errs = append(errs, err)
-	}
-
 	return errors.Join(errs...)
-}
-
-func (u *Updater) UpdateGeosite() error {
-	urls := buildURLList(u.cfg.GeositeURL, u.cfg.GeositeBackupURL)
-	return u.updateWithFailover("geosite", urls, u.geoMgr.GeositePath(), u.geoMgr.LoadGeosite)
-}
-
-func (u *Updater) UpdateGeoip() error {
-	urls := buildURLList(u.cfg.GeoipURL, u.cfg.GeoipBackupURL)
-	return u.updateWithFailover("geoip", urls, u.geoMgr.GeoipPath(), u.geoMgr.LoadGeoip)
-}
-
-func (u *Updater) UpdateAdFilter() error {
-	urls := buildURLList(u.cfg.AdFilterURL, u.cfg.AdFilterBackupURL)
-	return u.updateWithFailover("ad_filter", urls, u.geoMgr.AdFilterPath(), u.geoMgr.LoadAdFilter)
 }
 
 func buildURLList(primary string, backups []string) []string {
@@ -164,6 +206,7 @@ func buildURLList(primary string, backups []string) []string {
 func (u *Updater) updateWithFailover(target string, urls []string, destPath string, loadFunc func(string) error) error {
 	if len(urls) == 0 || urls[0] == "" {
 		err := fmt.Errorf("%s URL not configured", target)
+		u.geoMgr.SetProgress(target, &xgeodata.DownloadProgress{Target: target, Status: "failed", Message: "未配置主下载源"})
 		u.geoMgr.AddHistory(xgeodata.UpdateHistoryEntry{
 			Target:    target,
 			Status:    "failed",
@@ -271,18 +314,11 @@ func (u *Updater) updateWithFailover(target string, urls []string, destPath stri
 }
 
 func (u *Updater) UpdateTarget(target string) error {
-	switch strings.ToLower(target) {
-	case "geosite":
-		return u.UpdateGeosite()
-	case "geoip":
-		return u.UpdateGeoip()
-	case "ad_filter":
-		return u.UpdateAdFilter()
-	case "all":
-		return u.UpdateAll()
-	default:
-		return fmt.Errorf("unknown update target: %s", target)
+	targets, err := u.prepareUpdate(target)
+	if err != nil {
+		return err
 	}
+	return u.runUpdate(targets)
 }
 
 func (u *Updater) downloadWithProgress(target string, url string, destPath string, sourceIndex int, sourceTotal int) error {
@@ -290,6 +326,10 @@ func (u *Updater) downloadWithProgress(target string, url string, destPath strin
 		return err
 	}
 
+	parsed, err := urlpkg.Parse(url)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+		return fmt.Errorf("invalid HTTP(S) download URL")
+	}
 	resp, err := u.client.Get(url)
 	if err != nil {
 		return fmt.Errorf("download request failed: %w", err)
@@ -301,12 +341,16 @@ func (u *Updater) downloadWithProgress(target string, url string, destPath strin
 	}
 
 	totalSize := resp.ContentLength
-	tmpPath := destPath + ".tmp"
-	f, err := os.Create(tmpPath)
+	if totalSize > xgeodata.MaxDataSize {
+		return fmt.Errorf("download exceeds 64 MiB")
+	}
+	f, err := os.CreateTemp(filepath.Dir(destPath), ".lynxdns-download-*")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
 
+	tmpPath := f.Name()
+	defer os.Remove(tmpPath)
 	buf := make([]byte, 32*1024)
 	var downloaded int64
 	startTime := time.Now()
@@ -315,6 +359,10 @@ func (u *Updater) downloadWithProgress(target string, url string, destPath strin
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			if downloaded+int64(n) > xgeodata.MaxDataSize {
+				f.Close()
+				return fmt.Errorf("download exceeds 64 MiB")
+			}
 			if _, writeErr := f.Write(buf[:n]); writeErr != nil {
 				f.Close()
 				os.Remove(tmpPath)
@@ -363,7 +411,16 @@ func (u *Updater) downloadWithProgress(target string, url string, destPath strin
 		}
 	}
 
-	f.Close()
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := xgeodata.ValidateFile(target, tmpPath); err != nil {
+		return fmt.Errorf("download validation failed: %w", err)
+	}
 
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		os.Remove(tmpPath)

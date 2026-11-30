@@ -3,12 +3,17 @@ package geodata
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/miekg/dns"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	xlog "github.com/lynxdns/lynxdns-core/internal/log"
 )
@@ -52,8 +57,10 @@ type GeoIPMatcher struct {
 }
 
 type GeoSiteMatcher struct {
-	enabled bool
-	domains map[string]map[string]bool
+	enabled     bool
+	domains     map[string]map[string]bool
+	expressions map[string][]*regexp.Regexp
+	keywords    map[string][]string
 }
 
 type AdFilterMatcher struct {
@@ -78,10 +85,10 @@ type Manager struct {
 
 func NewManager(dataDir string) *Manager {
 	return &Manager{
-		dataDir:  dataDir,
-		geosite:  &GeoSiteMatcher{domains: make(map[string]map[string]bool)},
-		geoip:    &GeoIPMatcher{cidrs: make(map[string][]string)},
-		adFilter: &AdFilterMatcher{domains: make(map[string]bool)},
+		dataDir:        dataDir,
+		geosite:        &GeoSiteMatcher{domains: make(map[string]map[string]bool)},
+		geoip:          &GeoIPMatcher{cidrs: make(map[string][]string)},
+		adFilter:       &AdFilterMatcher{domains: make(map[string]bool)},
 		geositeStatus:  GeoStatus{UpdateStatus: "idle"},
 		geoipStatus:    GeoStatus{UpdateStatus: "idle"},
 		adFilterStatus: GeoStatus{UpdateStatus: "idle"},
@@ -102,16 +109,40 @@ func (m *Manager) LoadGeosite(path string) error {
 		return fmt.Errorf("geosite file not found: %w", err)
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := readData(path)
 	if err != nil {
 		return fmt.Errorf("failed to read geosite: %w", err)
 	}
 
+	if isProtobuf(data) {
+		if err := validateProtoList(data, false); err != nil {
+			return err
+		}
+	}
 	matcher := &GeoSiteMatcher{
 		enabled: true,
 		domains: parseGeositeData(data),
 	}
 
+	if err := validateGeosite(matcher.domains); err != nil {
+		return err
+	}
+	matcher.expressions = make(map[string][]*regexp.Regexp)
+	matcher.keywords = make(map[string][]string)
+	for cat, entries := range matcher.domains {
+		for d := range entries {
+			if strings.HasPrefix(d, "regexp:") {
+				re, err := regexp.Compile(strings.TrimPrefix(d, "regexp:"))
+				if err != nil {
+					return err
+				}
+				matcher.expressions[cat] = append(matcher.expressions[cat], re)
+			}
+			if strings.HasPrefix(d, "keyword:") {
+				matcher.keywords[cat] = append(matcher.keywords[cat], strings.ToLower(strings.TrimPrefix(d, "keyword:")))
+			}
+		}
+	}
 	m.geosite = matcher
 	m.geositeStatus.Loaded = true
 	m.geositeStatus.SizeBytes = info.Size()
@@ -140,16 +171,33 @@ func (m *Manager) LoadGeoip(path string) error {
 		return fmt.Errorf("geoip file not found: %w", err)
 	}
 
-	data, err := os.ReadFile(path)
+	data, err := readData(path)
 	if err != nil {
 		return fmt.Errorf("failed to read geoip: %w", err)
 	}
 
+	if isProtobuf(data) {
+		if err := validateProtoList(data, true); err != nil {
+			return err
+		}
+	}
 	matcher := &GeoIPMatcher{
 		enabled: true,
 		cidrs:   parseGeoipData(data),
 	}
 
+	count := 0
+	for _, cidrs := range matcher.cidrs {
+		for _, cidr := range cidrs {
+			if _, _, err := net.ParseCIDR(cidr); err != nil {
+				return fmt.Errorf("invalid GeoIP CIDR: %w", err)
+			}
+			count++
+		}
+	}
+	if count == 0 {
+		return fmt.Errorf("empty or invalid GeoIP data")
+	}
 	m.geoip = matcher
 	m.geoipStatus.Loaded = true
 	m.geoipStatus.SizeBytes = info.Size()
@@ -173,12 +221,15 @@ func (m *Manager) LoadAdFilter(path string) error {
 	m.adFilterStatus.UpdateStatus = "updating"
 	defer func() { m.adFilterStatus.UpdateStatus = "idle" }()
 
-	data, err := os.ReadFile(path)
+	data, err := readData(path)
 	if err != nil {
 		return fmt.Errorf("failed to read ad filter: %w", err)
 	}
 
 	domains := parseAdFilterData(data)
+	if len(domains) == 0 || strings.Contains(strings.ToLower(string(data[:min(len(data), 512)])), "<html") {
+		return fmt.Errorf("empty or invalid ad filter")
+	}
 	matcher := &AdFilterMatcher{
 		enabled: true,
 		domains: domains,
@@ -205,12 +256,21 @@ func (m *Manager) MatchGeosite(domain string, categories []string) bool {
 
 	for _, cat := range categories {
 		if domainMap, ok := m.geosite.domains[strings.ToLower(cat)]; ok {
-			if m.matchDomainInMap(domain, domainMap) {
+			if matchPlainDomain(domain, domainMap) {
 				return true
+			}
+			for _, re := range m.geosite.expressions[strings.ToLower(cat)] {
+				if re.MatchString(domain) {
+					return true
+				}
+			}
+			for _, word := range m.geosite.keywords[strings.ToLower(cat)] {
+				if strings.Contains(domain, word) {
+					return true
+				}
 			}
 		}
 	}
-
 	return false
 }
 
@@ -229,6 +289,21 @@ func (m *Manager) HasGeositeCategories(categories []string) bool {
 	}
 
 	return false
+}
+
+// GeositeCategories returns the nonempty categories of the active matcher.
+func (m *Manager) GeositeCategories() (loaded bool, names []string) {
+	m.mu.RLock()
+	loaded = m.geositeStatus.Loaded
+	names = make([]string, 0, len(m.geosite.domains))
+	for name, entries := range m.geosite.domains {
+		if len(entries) > 0 {
+			names = append(names, name)
+		}
+	}
+	m.mu.RUnlock()
+	slices.Sort(names)
+	return loaded, names
 }
 
 func (m *Manager) MatchAdFilter(domain string) bool {
@@ -382,6 +457,23 @@ func (m *Manager) LoadAll() error {
 }
 
 func (m *Manager) matchDomainInMap(domain string, domainMap map[string]bool) bool {
+	if matchPlainDomain(domain, domainMap) {
+		return true
+	}
+	for d := range domainMap {
+		if strings.HasPrefix(d, "regexp:") {
+			re, err := regexp.Compile(strings.TrimPrefix(d, "regexp:"))
+			if err == nil && re.MatchString(domain) {
+				return true
+			}
+		}
+		if strings.HasPrefix(d, "keyword:") && strings.Contains(domain, strings.TrimPrefix(d, "keyword:")) {
+			return true
+		}
+	}
+	return false
+}
+func matchPlainDomain(domain string, domainMap map[string]bool) bool {
 	if domainMap[domain] {
 		return true
 	}
@@ -420,7 +512,7 @@ func parseGeositeText(data []byte) map[string]map[string]bool {
 		}
 
 		if strings.HasPrefix(line, "@") || (!strings.Contains(line, ".") && !strings.Contains(line, "/")) {
-			currentCat = strings.TrimPrefix(line, "@")
+			currentCat = strings.ToLower(strings.TrimPrefix(line, "@"))
 			if result[currentCat] == nil {
 				result[currentCat] = make(map[string]bool)
 			}
@@ -428,7 +520,10 @@ func parseGeositeText(data []byte) map[string]map[string]bool {
 		}
 
 		if currentCat != "" {
-			result[currentCat][line] = true
+			if !strings.HasPrefix(line, "regexp:") {
+				line = strings.ToLower(strings.TrimSuffix(line, "."))
+			}
+			result[strings.ToLower(currentCat)][line] = true
 		}
 	}
 
@@ -479,16 +574,16 @@ func parseGeositeProtobuf(data []byte) map[string]map[string]bool {
 
 			switch domainType {
 			case 0:
-				result[country][domainValue] = true
+				result[country]["keyword:"+strings.ToLower(domainValue)] = true
 			case 1:
 				result[country]["regexp:"+domainValue] = true
 			case 2:
 				if !strings.HasPrefix(domainValue, ".") {
 					domainValue = "." + domainValue
 				}
-				result[country][domainValue] = true
+				result[country][strings.ToLower(domainValue)] = true
 			case 3:
-				result[country][domainValue] = true
+				result[country][strings.ToLower(domainValue)] = true
 			}
 		}
 	}
@@ -573,22 +668,19 @@ func parseGeoipProtobuf(data []byte) map[string][]string {
 }
 
 func isProtobuf(data []byte) bool {
+	// Text category headers may contain LF in the first eight bytes.
 	if len(data) == 0 {
 		return false
 	}
-	for _, b := range data[:min(len(data), 8)] {
-		if b == 0x0a {
+	if !utf8.Valid(data) {
+		return true
+	}
+	for _, b := range data {
+		if b < 0x20 && b != '\n' && b != '\r' && b != '\t' {
 			return true
 		}
 	}
-	isText := true
-	for _, b := range data[:min(len(data), 512)] {
-		if b < 0x20 && b != 0x0a && b != 0x0d && b != 0x09 {
-			isText = false
-			break
-		}
-	}
-	return !isText
+	return data[0] == 0x0a // binary GeoSite/GeoIP list tag, only at offset zero
 }
 
 const (
@@ -606,112 +698,55 @@ type protoField struct {
 
 func decodeProtobufFields(data []byte) []protoField {
 	var fields []protoField
-	i := 0
-	for i < len(data) {
-		tag := decodeVarint(data[i:])
-		if tag == 0 {
-			break
+	for len(data) > 0 {
+		tag, n := binary.Uvarint(data)
+		if n <= 0 || tag>>3 == 0 {
+			return nil
 		}
-		i += varintSize(tag)
-		fieldNum := int(tag >> 3)
-		wireType := int(tag & 0x7)
-
-		switch wireType {
+		data = data[n:]
+		field := protoField{fieldNum: int(tag >> 3), wireType: int(tag & 7)}
+		size := 0
+		switch field.wireType {
 		case wireVarint:
-			val := decodeVarint(data[i:])
-			buf := make([]byte, varintSize(val))
-			binary.PutUvarint(buf, val)
-			fields = append(fields, protoField{fieldNum, wireType, buf})
-			i += varintSize(val)
+			_, n := binary.Uvarint(data)
+			if n <= 0 {
+				return nil
+			}
+			size = n
 		case wireBytes:
-			length := decodeVarint(data[i:])
-			i += varintSize(length)
-			end := i + int(length)
-			if end > len(data) {
-				break
+			length, n := binary.Uvarint(data)
+			if n <= 0 {
+				return nil
 			}
-			fieldData := make([]byte, length)
-			copy(fieldData, data[i:end])
-			fields = append(fields, protoField{fieldNum, wireType, fieldData})
-			i = end
+			data = data[n:]
+			if length > uint64(len(data)) {
+				return nil
+			}
+			size = int(length)
 		case wireFixed64:
-			end := i + 8
-			if end > len(data) {
-				break
-			}
-			fieldData := make([]byte, 8)
-			copy(fieldData, data[i:end])
-			fields = append(fields, protoField{fieldNum, wireType, fieldData})
-			i = end
+			size = 8
 		case wireFixed32:
-			end := i + 4
-			if end > len(data) {
-				break
-			}
-			fieldData := make([]byte, 4)
-			copy(fieldData, data[i:end])
-			fields = append(fields, protoField{fieldNum, wireType, fieldData})
-			i = end
+			size = 4
 		default:
-			break
+			return nil
 		}
+		if size > len(data) {
+			return nil
+		}
+		field.data = data[:size]
+		data = data[size:]
+		fields = append(fields, field)
 	}
 	return fields
 }
-
 func decodeProtobufRepeated(data []byte, targetFieldNum int, targetWireType int) [][]byte {
-	var results [][]byte
-	i := 0
-	for i < len(data) {
-		tag := decodeVarint(data[i:])
-		if tag == 0 {
-			break
-		}
-		i += varintSize(tag)
-		fieldNum := int(tag >> 3)
-		wireType := int(tag & 0x7)
-
-		var fieldData []byte
-		switch wireType {
-		case wireVarint:
-			val := decodeVarint(data[i:])
-			sz := varintSize(val)
-			fieldData = data[i : i+sz]
-			i += sz
-		case wireBytes:
-			length := decodeVarint(data[i:])
-			i += varintSize(length)
-			end := i + int(length)
-			if end > len(data) {
-				break
-			}
-			fieldData = data[i:end]
-			i = end
-		case wireFixed64:
-			end := i + 8
-			if end > len(data) {
-				break
-			}
-			fieldData = data[i:end]
-			i = end
-		case wireFixed32:
-			end := i + 4
-			if end > len(data) {
-				break
-			}
-			fieldData = data[i:end]
-			i = end
-		default:
-			break
-		}
-
-		if fieldNum == targetFieldNum && wireType == targetWireType && fieldData != nil {
-			cp := make([]byte, len(fieldData))
-			copy(cp, fieldData)
-			results = append(results, cp)
+	var result [][]byte
+	for _, f := range decodeProtobufFields(data) {
+		if f.fieldNum == targetFieldNum && f.wireType == targetWireType {
+			result = append(result, f.data)
 		}
 	}
-	return results
+	return result
 }
 
 func decodeVarint(data []byte) uint64 {
@@ -748,4 +783,115 @@ func parseAdFilterData(data []byte) map[string]bool {
 	}
 
 	return result
+}
+
+const MaxDataSize int64 = 64 << 20
+
+func readData(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxDataSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > MaxDataSize {
+		return nil, fmt.Errorf("data file exceeds 64 MiB")
+	}
+	return data, nil
+}
+func validateGeosite(categories map[string]map[string]bool) error {
+	count := 0
+	for cat, entries := range categories {
+		if cat == "" {
+			return fmt.Errorf("empty category")
+		}
+		for d := range entries {
+			count++
+			if strings.HasPrefix(d, "regexp:") {
+				if _, err := regexp.Compile(strings.TrimPrefix(d, "regexp:")); err != nil {
+					return err
+				}
+				continue
+			}
+			if strings.HasPrefix(d, "keyword:") {
+				if strings.TrimPrefix(d, "keyword:") == "" {
+					return fmt.Errorf("empty keyword")
+				}
+				continue
+			}
+			d = strings.TrimPrefix(d, ".")
+			if strings.ContainsAny(d, "<> \t\r\n/") {
+				return fmt.Errorf("invalid domain entry")
+			}
+			if _, ok := dns.IsDomainName(d); !ok {
+				return fmt.Errorf("invalid domain entry")
+			}
+		}
+	}
+	if count == 0 {
+		return fmt.Errorf("empty or invalid GeoSite data")
+	}
+	return nil
+}
+func validateProtoList(data []byte, ip bool) error {
+	entries := decodeProtobufFields(data)
+	if len(entries) == 0 {
+		return fmt.Errorf("invalid protobuf list")
+	}
+	for _, entry := range entries {
+		if entry.fieldNum != 1 {
+			continue
+		}
+		if entry.wireType != wireBytes {
+			return fmt.Errorf("invalid list wire type")
+		}
+		fields := decodeProtobufFields(entry.data)
+		if len(fields) == 0 {
+			return fmt.Errorf("invalid protobuf category")
+		}
+		for _, f := range fields {
+			if f.fieldNum != 2 {
+				continue
+			}
+			if f.wireType != wireBytes {
+				return fmt.Errorf("invalid entry wire type")
+			}
+			nested := decodeProtobufFields(f.data)
+			if len(nested) == 0 {
+				return fmt.Errorf("invalid protobuf entry")
+			}
+			for _, n := range nested {
+				if n.fieldNum == 1 {
+					if ip {
+						if n.wireType != wireBytes || (len(n.data) != 4 && len(n.data) != 16) {
+							return fmt.Errorf("invalid IP bytes")
+						}
+					} else if n.wireType != wireVarint || decodeVarint(n.data) > 3 {
+						return fmt.Errorf("invalid domain type")
+					}
+				}
+				if n.fieldNum == 2 && ((!ip && n.wireType != wireBytes) || (ip && n.wireType != wireVarint)) {
+					return fmt.Errorf("invalid value wire type")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateFile parses downloaded data without replacing the active matcher.
+func ValidateFile(target, path string) error {
+	m := NewManager("")
+	switch target {
+	case "geosite":
+		return m.LoadGeosite(path)
+	case "geoip":
+		return m.LoadGeoip(path)
+	case "ad_filter":
+		return m.LoadAdFilter(path)
+	}
+	return fmt.Errorf("invalid data target")
 }

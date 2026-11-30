@@ -2,34 +2,37 @@ package resolver
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/miekg/dns"
 	xcache "github.com/lynxdns/lynxdns-core/internal/cache"
 	xclient "github.com/lynxdns/lynxdns-core/internal/client"
 	"github.com/lynxdns/lynxdns-core/internal/config"
+	"github.com/lynxdns/lynxdns-core/internal/geodata"
 	xlog "github.com/lynxdns/lynxdns-core/internal/log"
 	"github.com/lynxdns/lynxdns-core/internal/rules"
-	"github.com/lynxdns/lynxdns-core/internal/geodata"
+	"github.com/miekg/dns"
 )
 
 type Action string
 
 const (
-	ActionCacheHit   Action = "cache_hit"
-	ActionDomestic   Action = "domestic"
-	ActionRemote     Action = "remote"
-	ActionAdBlock    Action = "ad_block"
-	ActionLeakBlock  Action = "leak_block"
-	ActionRuleBlock  Action = "rule_block"
-	ActionRedirect   Action = "redirected"
-	ActionDefault    Action = "default"
-	ActionFailed     Action = "failed"
+	ActionCacheHit  Action = "cache_hit"
+	ActionDomestic  Action = "domestic"
+	ActionRemote    Action = "remote"
+	ActionAdBlock   Action = "ad_block"
+	ActionLeakBlock Action = "leak_block"
+	ActionRuleBlock Action = "rule_block"
+	ActionRedirect  Action = "redirected"
+	ActionDefault   Action = "default"
+	ActionFailed    Action = "failed"
 )
 
 type QueryLog struct {
@@ -78,36 +81,38 @@ type queryLogCfg struct {
 }
 
 type Resolver struct {
-	mu          sync.RWMutex
-	cfg         *config.FullConfig
-	client      *xclient.DNSClient
-	cache       *xcache.DNSCache
-	ruleEngine  *rules.Engine
-	geoManager  *geodata.Manager
+	mu         sync.RWMutex
+	cfg        *config.FullConfig
+	client     *xclient.DNSClient
+	cache      *xcache.DNSCache
+	ruleEngine *rules.Engine
+	geoManager *geodata.Manager
 
-	totalQueries     int64
-	cacheHits        int64
-	blockedQueries   int64
+	totalQueries      int64
+	cacheHits         int64
+	blockedQueries    int64
 	redirectedQueries int64
-	totalLatencyNs   int64
-	byType           sync.Map
-	byStatus         sync.Map
-	byAction         sync.Map
+	totalLatencyNs    int64
+	byType            sync.Map
+	byStatus          sync.Map
+	byAction          sync.Map
 
 	subscribers []chan QueryLog
 	subMu       sync.Mutex
 	startTime   time.Time
 
-	queryHistory []*QueryLog
-	histMu       sync.Mutex
+	queryHistory  [QueryHistoryCapacity]*QueryLog
+	querySequence uint64
+	histMu        sync.Mutex
 
-	queryLogConfig   atomic.Value
-	cacheLogTimes    sync.Map
+	queryLogConfig atomic.Value
+	cacheLogTimes  sync.Map
+	refreshing     sync.Map
 }
 
 func New(cfg *config.FullConfig, client *xclient.DNSClient, cache *xcache.DNSCache, ruleEngine *rules.Engine, geoMgr *geodata.Manager) *Resolver {
 	r := &Resolver{
-		cfg:        cfg,
+		cfg:        config.Clone(cfg),
 		client:     client,
 		cache:      cache,
 		ruleEngine: ruleEngine,
@@ -125,12 +130,14 @@ func New(cfg *config.FullConfig, client *xclient.DNSClient, cache *xcache.DNSCac
 
 func (r *Resolver) UpdateConfig(cfg *config.FullConfig) {
 	r.mu.Lock()
-	r.cfg = cfg
+	r.cfg = config.Clone(cfg)
 	r.queryLogConfig.Store(queryLogCfg{
 		queryLevel:       cfg.Log.QueryLevel,
 		cacheLogInterval: cfg.Log.CacheLogInterval,
 	})
 	r.mu.Unlock()
+	r.cache.Reconfigure(cfg.Advanced.Cache.Size, cfg.Advanced.Cache.Lazy)
+	r.client.SetTimeout(time.Duration(cfg.Advanced.IdleTimeout) * time.Second)
 	r.initUpstreams()
 }
 
@@ -157,8 +164,16 @@ func (r *Resolver) initUpstreams() {
 	}
 }
 
+type ResolutionSample struct {
+	Recorded, Timeout, Cached bool
+	Elapsed                   time.Duration
+}
+
 func (r *Resolver) Resolve(msg *dns.Msg, clientAddr string) *dns.Msg {
-	if len(msg.Question) == 0 {
+	return r.ResolveMeasured(msg, clientAddr, nil)
+}
+func (r *Resolver) ResolveMeasured(msg *dns.Msg, clientAddr string, sample *ResolutionSample) *dns.Msg {
+	if len(msg.Question) != 1 || msg.Opcode != dns.OpcodeQuery {
 		return new(dns.Msg).SetRcode(msg, dns.RcodeFormatError)
 	}
 
@@ -171,31 +186,13 @@ func (r *Resolver) Resolve(msg *dns.Msg, clientAddr string) *dns.Msg {
 
 	start := time.Now()
 
-	if cached, ok := r.cache.Get(domain, q.Qtype); ok {
-		atomic.AddInt64(&r.cacheHits, 1)
-		r.incrementMap(&r.byAction, string(ActionCacheHit))
-		r.incrementMap(&r.byStatus, "success")
-
-		r.emitLog(QueryLog{
-			Timestamp:   time.Now().UTC(),
-			Domain:      domain,
-			Type:        qtypeStr,
-			ClientIP:    clientAddr,
-			ServerUsed:  "cache",
-			LatencyMs:   0,
-			Action:      ActionCacheHit,
-			Cached:      true,
-			ResultIPs:   extractIPsFromMsg(cached),
-		})
-
-		resp := cached.Copy()
-		resp.Id = msg.Id
-		return resp
-	}
-
-	result := r.resolveWithRules(msg, domain, q, clientAddr)
+	result := r.resolveWithRules(msg, domain, q, clientAddr, sample)
 
 	latency := time.Since(start)
+	if sample != nil {
+		sample.Recorded = true
+		sample.Elapsed = latency
+	}
 	atomic.AddInt64(&r.totalLatencyNs, latency.Nanoseconds())
 
 	if result != nil && result.Rcode == dns.RcodeSuccess {
@@ -207,7 +204,7 @@ func (r *Resolver) Resolve(msg *dns.Msg, clientAddr string) *dns.Msg {
 	return result
 }
 
-func (r *Resolver) resolveWithRules(msg *dns.Msg, domain string, q dns.Question, clientAddr string) *dns.Msg {
+func (r *Resolver) resolveWithRules(msg *dns.Msg, domain string, q dns.Question, clientAddr string, sample *ResolutionSample) *dns.Msg {
 	r.mu.RLock()
 	cfg := r.cfg
 	r.mu.RUnlock()
@@ -229,6 +226,7 @@ func (r *Resolver) resolveWithRules(msg *dns.Msg, domain string, q dns.Question,
 			return r.blockResponse(msg)
 
 		case rules.TypeRedirect:
+			response := r.redirectResponse(msg, q, ruleResult.Target)
 			atomic.AddInt64(&r.redirectedQueries, 1)
 			r.incrementMap(&r.byAction, string(ActionRedirect))
 			r.emitLog(QueryLog{
@@ -236,17 +234,17 @@ func (r *Resolver) resolveWithRules(msg *dns.Msg, domain string, q dns.Question,
 				Domain:      domain,
 				Type:        dns.TypeToString[q.Qtype],
 				ClientIP:    clientAddr,
-				ResultIPs:   []string{ruleResult.Target},
+				ResultIPs:   extractIPsFromMsg(response),
 				Action:      ActionRedirect,
 				MatchedRule: ruleResult.RuleID + ":" + ruleResult.RuleDomain,
 			})
-			return r.redirectResponse(msg, q, ruleResult.Target)
+			return response
 
 		case rules.TypeRemote:
-			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionRemote, "rule:"+ruleResult.RuleID)
+			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionRemote, "rule:"+ruleResult.RuleID, sample)
 
 		case rules.TypeDomestic:
-			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Domestic, ActionDomestic, "rule:"+ruleResult.RuleID)
+			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Domestic, ActionDomestic, "rule:"+ruleResult.RuleID, sample)
 		}
 	}
 
@@ -269,17 +267,17 @@ func (r *Resolver) resolveWithRules(msg *dns.Msg, domain string, q dns.Question,
 
 	if cfg.Advanced.LeakProtection.Mode == "loose" || !cfg.Advanced.LeakProtection.Enabled {
 		if len(domesticCategories) > 0 && r.geoManager.MatchGeosite(domain, domesticCategories) {
-			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Domestic, ActionDomestic, "geosite:matched")
+			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Domestic, ActionDomestic, "geosite:matched", sample)
 		}
 		if len(remoteCategories) > 0 && r.geoManager.MatchGeosite(domain, remoteCategories) {
-			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionRemote, "geosite:matched")
+			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionRemote, "geosite:matched", sample)
 		}
 	} else {
 		if len(remoteCategories) > 0 && r.geoManager.MatchGeosite(domain, remoteCategories) {
-			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionRemote, "geosite:matched")
+			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionRemote, "geosite:matched", sample)
 		}
 		if len(domesticCategories) > 0 && r.geoManager.MatchGeosite(domain, domesticCategories) {
-			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Domestic, ActionDomestic, "geosite:matched")
+			return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Domestic, ActionDomestic, "geosite:matched", sample)
 		}
 	}
 
@@ -319,37 +317,80 @@ func (r *Resolver) resolveWithRules(msg *dns.Msg, domain string, q dns.Question,
 			}
 		case "standard":
 			if hasRemote && hasDomestic {
-				return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionDefault, "leak_protection:standard")
+				return r.forwardToGroup(msg, domain, q, clientAddr, cfg.DNS.Remote, ActionDefault, "leak_protection:standard", sample)
 			}
 		}
 	}
 
-	return r.forwardToDefault(msg, domain, q, clientAddr)
+	return r.forwardToDefault(msg, domain, q, clientAddr, sample)
 }
 
-func (r *Resolver) forwardToGroup(msg *dns.Msg, domain string, q dns.Question, clientAddr string, servers []string, action Action, matchedRule string) *dns.Msg {
+func (r *Resolver) forwardToGroup(msg *dns.Msg, domain string, q dns.Question, clientAddr string, servers []string, action Action, matchedRule string, sample *ResolutionSample) *dns.Msg {
+	cfg := r.getConfig()
+	// Cache only ordinary IN questions. EDNS options, DNSSEC, CD and non-IN
+	// questions must not share an answer with queries of different semantics.
+	cacheable := cfg.Advanced.Cache.Enabled && q.Qclass == dns.ClassINET && !msg.CheckingDisabled && len(msg.Question) == 1
+	if opt := msg.IsEdns0(); opt != nil && (opt.Do() || len(opt.Option) > 0) {
+		cacheable = false
+	}
+	cacheDomain := domain + "|" + fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(servers, "\x00"))))
+	if cacheable {
+		if cached, ok := r.cache.Get(cacheDomain, q.Qtype); ok {
+			if expired, _ := r.cache.IsExpired(cacheDomain, q.Qtype); expired {
+				refreshKey := fmt.Sprintf("%s/%d", cacheDomain, q.Qtype)
+				if _, running := r.refreshing.LoadOrStore(refreshKey, true); !running {
+					request := msg.Copy()
+					go func() {
+						defer r.refreshing.Delete(refreshKey)
+						ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+						defer cancel()
+						result := r.client.QueryGroup(ctx, request, servers, cfg.Advanced.Concurrency)
+						if result.Error == nil && r.getConfig() == cfg {
+							r.cache.Set(cacheDomain, q.Qtype, result.Msg, result.ServerUsed)
+						}
+					}()
+				}
+			}
+			cached.Id = msg.Id
+			cached.Question = append([]dns.Question(nil), msg.Question...)
+			atomic.AddInt64(&r.cacheHits, 1)
+			r.incrementMap(&r.byAction, string(ActionCacheHit))
+			if sample != nil {
+				sample.Cached = true
+			}
+			r.emitLog(QueryLog{Timestamp: time.Now().UTC(), Domain: domain, Type: dns.TypeToString[q.Qtype], ClientIP: clientAddr, ServerUsed: "cache", Action: ActionCacheHit, Cached: true, ResultIPs: extractIPsFromMsg(cached)})
+			return cached
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	result := r.client.QueryGroup(ctx, msg, servers, r.getConfig().Advanced.Concurrency)
 
 	if result.Error != nil {
-		r.incrementMap(&r.byStatus, "timeout")
+		if errors.Is(result.Error, context.DeadlineExceeded) || os.IsTimeout(result.Error) {
+			r.incrementMap(&r.byStatus, "timeout")
+			if sample != nil {
+				sample.Timeout = true
+			}
+		}
 		r.incrementMap(&r.byAction, string(ActionFailed))
 		r.emitLog(QueryLog{
-			Timestamp:  time.Now().UTC(),
-			Domain:     domain,
-			Type:       dns.TypeToString[q.Qtype],
-			ClientIP:   clientAddr,
-			ServerUsed: fmt.Sprintf("%v", servers),
-			LatencyMs:  float64(result.Latency.Microseconds()) / 1000.0,
-			Action:     ActionFailed,
+			Timestamp:   time.Now().UTC(),
+			Domain:      domain,
+			Type:        dns.TypeToString[q.Qtype],
+			ClientIP:    clientAddr,
+			ServerUsed:  fmt.Sprintf("%v", servers),
+			LatencyMs:   float64(result.Latency.Microseconds()) / 1000.0,
+			Action:      ActionFailed,
 			MatchedRule: result.Error.Error(),
 		})
 		return new(dns.Msg).SetRcode(msg, dns.RcodeServerFailure)
 	}
 
-	r.cache.Set(domain, q.Qtype, result.Msg, result.ServerUsed)
+	if cacheable && r.getConfig() == cfg {
+		r.cache.Set(cacheDomain, q.Qtype, result.Msg, result.ServerUsed)
+	}
 	r.incrementMap(&r.byAction, string(action))
 
 	ips := extractIPsFromMsg(result.Msg)
@@ -368,7 +409,7 @@ func (r *Resolver) forwardToGroup(msg *dns.Msg, domain string, q dns.Question, c
 	return result.Msg
 }
 
-func (r *Resolver) forwardToDefault(msg *dns.Msg, domain string, q dns.Question, clientAddr string) *dns.Msg {
+func (r *Resolver) forwardToDefault(msg *dns.Msg, domain string, q dns.Question, clientAddr string, sample *ResolutionSample) *dns.Msg {
 	r.mu.RLock()
 	cfg := r.cfg
 	r.mu.RUnlock()
@@ -381,7 +422,7 @@ func (r *Resolver) forwardToDefault(msg *dns.Msg, domain string, q dns.Question,
 		servers = cfg.DNS.Domestic
 	}
 
-	return r.forwardToGroup(msg, domain, q, clientAddr, servers, ActionDefault, "default_policy")
+	return r.forwardToGroup(msg, domain, q, clientAddr, servers, ActionDefault, "default_policy", sample)
 }
 
 func (r *Resolver) Lookup(ctx context.Context, domain string, qtype uint16) (*QueryLog, error) {
@@ -405,7 +446,7 @@ func (r *Resolver) Lookup(ctx context.Context, domain string, qtype uint16) (*Qu
 			return ql, nil
 		case rules.TypeRedirect:
 			ql.Action = ActionRedirect
-			ql.ResultIPs = []string{result.Target}
+			ql.ResultIPs = extractIPsFromMsg(r.redirectResponse(msg, msg.Question[0], result.Target))
 			ql.MatchedRule = result.RuleID
 			return ql, nil
 		case rules.TypeRemote:
@@ -432,12 +473,15 @@ func (r *Resolver) Lookup(ctx context.Context, domain string, qtype uint16) (*Qu
 	}
 
 	remoteCategories := cfg.Routing.Geosite.Remote
-	if len(remoteCategories) > 0 && r.geoManager.MatchGeosite(domain, remoteCategories) {
+	domesticCategories := cfg.Routing.Geosite.Domestic
+	loose := cfg.Advanced.LeakProtection.Mode == "loose" || !cfg.Advanced.LeakProtection.Enabled
+	if loose && r.geoManager.MatchGeosite(domain, domesticCategories) {
+		return r.doLookup(ctx, msg, domain, qtype, cfg.DNS.Domestic, ActionDomestic, ql)
+	}
+	if r.geoManager.MatchGeosite(domain, remoteCategories) {
 		return r.doLookup(ctx, msg, domain, qtype, cfg.DNS.Remote, ActionRemote, ql)
 	}
-
-	domesticCategories := cfg.Routing.Geosite.Domestic
-	if len(domesticCategories) > 0 && r.geoManager.MatchGeosite(domain, domesticCategories) {
+	if !loose && r.geoManager.MatchGeosite(domain, domesticCategories) {
 		return r.doLookup(ctx, msg, domain, qtype, cfg.DNS.Domestic, ActionDomestic, ql)
 	}
 
@@ -737,12 +781,7 @@ func (r *Resolver) emitLog(ql QueryLog) {
 		}
 	}
 
-	r.histMu.Lock()
-	r.queryHistory = append(r.queryHistory, &ql)
-	if len(r.queryHistory) > 200 {
-		r.queryHistory = r.queryHistory[len(r.queryHistory)-200:]
-	}
-	r.histMu.Unlock()
+	r.recordQuery(ql)
 
 	r.subMu.Lock()
 	defer r.subMu.Unlock()
@@ -753,21 +792,6 @@ func (r *Resolver) emitLog(ql QueryLog) {
 		default:
 		}
 	}
-}
-
-func (r *Resolver) GetRecentQueries(limit int) []QueryLog {
-	r.histMu.Lock()
-	defer r.histMu.Unlock()
-	n := len(r.queryHistory)
-	if limit > 0 && limit < n {
-		n = limit
-	}
-	result := make([]QueryLog, n)
-	src := r.queryHistory[len(r.queryHistory)-n:]
-	for i, p := range src {
-		result[i] = *p
-	}
-	return result
 }
 
 func (r *Resolver) blockResponse(msg *dns.Msg) *dns.Msg {
@@ -788,11 +812,17 @@ func (r *Resolver) redirectResponse(msg *dns.Msg, q dns.Question, targetIP strin
 	var err error
 	switch q.Qtype {
 	case dns.TypeAAAA:
+		if ip := net.ParseIP(targetIP); ip == nil || ip.To4() != nil {
+			return resp
+		}
 		rr, err = dns.NewRR(fmt.Sprintf("%s 3600 IN AAAA %s", q.Name, targetIP))
-	default:
+	case dns.TypeA:
+		if ip := net.ParseIP(targetIP); ip == nil || ip.To4() == nil {
+			return resp
+		}
 		rr, err = dns.NewRR(fmt.Sprintf("%s 3600 IN A %s", q.Name, targetIP))
 	}
-	if err == nil {
+	if err == nil && rr != nil {
 		resp.Answer = append(resp.Answer, rr)
 	}
 

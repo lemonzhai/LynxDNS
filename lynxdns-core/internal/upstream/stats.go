@@ -15,13 +15,13 @@ const latencyBufferSize = 1024
 
 // StatsSnapshot 是统计的 JSON 友好快照，供 API 与未来 metrics 复用。
 type StatsSnapshot struct {
-	Requests      int64   `json:"requests"`
-	Successes     int64   `json:"successes"`
-	Failures      int64   `json:"failures"`
-	Timeouts      int64   `json:"timeouts"`
-	AvgLatencyMs  float64 `json:"avg_latency_ms_hist"`
-	P95LatencyMs  float64 `json:"p95_latency_ms"`
-	P99LatencyMs  float64 `json:"p99_latency_ms"`
+	Requests     int64   `json:"requests"`
+	Successes    int64   `json:"successes"`
+	Failures     int64   `json:"failures"`
+	Timeouts     int64   `json:"timeouts"`
+	AvgLatencyMs float64 `json:"avg_latency_ms_hist"`
+	P95LatencyMs float64 `json:"p95_latency_ms"`
+	P99LatencyMs float64 `json:"p99_latency_ms"`
 }
 
 // Stats 单个上游的统计结构（原子计数 + 环形延迟采样）。
@@ -67,6 +67,9 @@ func (s *Stats) RecordSuccess(latency time.Duration) {
 	}
 
 	s.mu.Lock()
+	if s.latCount == len(s.latencies) {
+		s.latSum -= s.latencies[s.latIdx]
+	}
 	s.latencies[s.latIdx] = ns
 	s.latIdx = (s.latIdx + 1) % latencyBufferSize
 	if s.latCount < latencyBufferSize {

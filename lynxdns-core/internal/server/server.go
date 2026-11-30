@@ -6,8 +6,8 @@ import (
 	"net"
 	"sync"
 
-	"github.com/miekg/dns"
 	xlog "github.com/lynxdns/lynxdns-core/internal/log"
+	"github.com/miekg/dns"
 
 	"github.com/lynxdns/lynxdns-core/internal/client"
 )
@@ -15,14 +15,14 @@ import (
 type Handler func(msg *dns.Msg, proto string, clientAddr net.Addr) *dns.Msg
 
 type DNSServer struct {
-	mu       sync.Mutex
-	udp      *dns.Server
-	tcp      *dns.Server
-	addr     string
-	port     int
-	handler  Handler
-	running  bool
-	stopCh   chan struct{}
+	mu      sync.Mutex
+	udp     *dns.Server
+	tcp     *dns.Server
+	addr    string
+	port    int
+	handler Handler
+	running bool
+	stopCh  chan struct{}
 }
 
 func New(addr string, port int, handler Handler) *DNSServer {
@@ -68,31 +68,51 @@ func (s *DNSServer) Start() error {
 		}
 	})
 
+	udpConn, err := net.ListenPacket("udp", listenAddr)
+	if err != nil {
+		return err
+	}
+	tcpConn, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		udpConn.Close()
+		return err
+	}
+	s.stopCh = make(chan struct{})
 	s.udp = &dns.Server{
-		Addr:     listenAddr,
-		Net:      "udp",
-		Handler:  dnsHandler,
-		UDPSize:  int(client.MaxEDNSSize),
+		PacketConn: udpConn,
+		Addr:       listenAddr,
+		Net:        "udp",
+		Handler:    dnsHandler,
+		UDPSize:    int(client.MaxEDNSSize),
 	}
 
 	s.tcp = &dns.Server{
-		Addr:    listenAddr,
-		Net:     "tcp",
-		Handler: dnsHandler,
+		Listener: tcpConn,
+		Addr:     listenAddr,
+		Net:      "tcp",
+		Handler:  dnsHandler,
 	}
 
+	udp := s.udp
+	tcp := s.tcp
+	udpReady := make(chan struct{})
+	tcpReady := make(chan struct{})
+	udp.NotifyStartedFunc = func() { close(udpReady) }
+	tcp.NotifyStartedFunc = func() { close(tcpReady) }
 	go func() {
-		if err := s.udp.ListenAndServe(); err != nil {
+		if err := udp.ActivateAndServe(); err != nil {
 			xlog.Error("DNS UDP server error: %v", err)
 		}
 	}()
 
 	go func() {
-		if err := s.tcp.ListenAndServe(); err != nil {
+		if err := tcp.ActivateAndServe(); err != nil {
 			xlog.Error("DNS TCP server error: %v", err)
 		}
 	}()
 
+	<-udpReady
+	<-tcpReady
 	s.running = true
 	xlog.Info("DNS server started on %s (UDP/TCP)", listenAddr)
 	return nil
@@ -130,7 +150,13 @@ func (s *DNSServer) Addr() string {
 }
 
 func (s *DNSServer) WaitForShutdown(ctx context.Context) {
-	<-s.stopCh
+	s.mu.Lock()
+	ch := s.stopCh
+	s.mu.Unlock()
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	}
 }
 
 func dnsPort(port int) string {
@@ -138,4 +164,12 @@ func dnsPort(port int) string {
 		return "5334"
 	}
 	return fmt.Sprintf("%d", port)
+}
+
+// Reconfigure must be called while stopped.
+func (s *DNSServer) Configure(addr string, port int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.addr = addr
+	s.port = port
 }

@@ -1,21 +1,20 @@
 {
-	"luci-app-lynxdns": {
-		"description": "Grant access to LynxDNS configuration",
-		"read": {
-			"uci": [ "lynxdns" ],
-			"ubus": {
-				"service": [ "list" ]
-			},
-			"file": {
-				"/etc/lynxdns/*": [ "read" ],
-				"/var/log/lynxdns.log": [ "read" ]
-			}
-		},
-		"write": {
-			"uci": [ "lynxdns" ],
-			"file": {
-				"/etc/lynxdns/*": [ "write" ]
-			}
-		}
-	}
+  "luci-app-lynxdns": {
+    "description": "Grant access to LynxDNS configuration",
+    "read": {
+      "uci": [
+        "lynxdns"
+      ],
+      "ubus": {
+        "service": [
+          "list"
+        ]
+      }
+    },
+    "write": {
+      "uci": [
+        "lynxdns"
+      ]
+    }
+  }
 }

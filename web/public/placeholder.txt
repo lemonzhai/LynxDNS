@@ -1,0 +1,1 @@
+Run npm ci and npm run build in web/ before packaging a release.

@@ -8,14 +8,15 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/miekg/dns"
 	xlog "github.com/lynxdns/lynxdns-core/internal/log"
 	"github.com/lynxdns/lynxdns-core/internal/upstream"
+	"github.com/miekg/dns"
 )
 
 // ErrCircuitOpen 表示上游熔断器处于 open 状态，请求被拒绝。
@@ -36,10 +37,10 @@ const (
 )
 
 type UpstreamConfig struct {
-	Address     string
-	Protocol    Protocol
-	ServerName  string
-	Timeout     time.Duration
+	Address    string
+	Protocol   Protocol
+	ServerName string
+	Timeout    time.Duration
 }
 
 type Result struct {
@@ -50,18 +51,18 @@ type Result struct {
 }
 
 type DNSClient struct {
-	mu       sync.RWMutex
-	upstreams map[string]*upstreamClient
-	timeout   time.Duration
+	mu         sync.RWMutex
+	upstreams  map[string]*upstreamClient
+	timeout    time.Duration
 	httpClient *http.Client
 }
 
 type upstreamClient struct {
-	config   UpstreamConfig
+	config    UpstreamConfig
 	dnsClient *dns.Client
 	conn      net.Conn
-	stats     *upstream.Stats    // 按上游维度的统计
-	breaker   *upstream.Breaker  // 熔断器
+	stats     *upstream.Stats   // 按上游维度的统计
+	breaker   *upstream.Breaker // 熔断器
 }
 
 func New(timeout time.Duration) *DNSClient {
@@ -97,8 +98,8 @@ func ParseUpstream(addr string) UpstreamConfig {
 	case strings.HasPrefix(addr, "tls://"):
 		cfg.Protocol = ProtoDoT
 		trimmed := strings.TrimPrefix(addr, "tls://")
-		cfg.Address = trimmed
-		cfg.ServerName, _, _ = net.SplitHostPort(trimmed)
+		cfg.Address = ensurePort(trimmed, "853")
+		cfg.ServerName, _, _ = net.SplitHostPort(cfg.Address)
 	case strings.HasPrefix(addr, "tcp://"):
 		cfg.Protocol = ProtoTCP
 		cfg.Address = strings.TrimPrefix(addr, "tcp://")
@@ -116,6 +117,11 @@ func ParseUpstream(addr string) UpstreamConfig {
 
 func (c *DNSClient) AddUpstream(addr string) {
 	cfg := ParseUpstream(addr)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.upstreams[addr]; ok {
+		return
+	}
 
 	uc := &upstreamClient{
 		config:  cfg,
@@ -149,9 +155,7 @@ func (c *DNSClient) AddUpstream(addr string) {
 	case ProtoDoH:
 	}
 
-	c.mu.Lock()
 	c.upstreams[addr] = uc
-	c.mu.Unlock()
 
 	xlog.Info("added upstream DNS: %s (%s)", addr, cfg.Protocol)
 }
@@ -213,6 +217,10 @@ func (c *DNSClient) recordResult(uc *upstreamClient, result *Result) {
 	}
 
 	// 熔断拒绝本身不计入失败统计（避免熔断期间的拒绝进一步累加失败）
+	if errors.Is(result.Error, context.Canceled) {
+		uc.breaker.CancelProbe()
+		return
+	}
 	if errors.Is(result.Error, ErrCircuitOpen) {
 		return
 	}
@@ -227,47 +235,46 @@ func (c *DNSClient) QueryGroup(ctx context.Context, msg *dns.Msg, servers []stri
 		return &Result{Error: fmt.Errorf("no servers provided")}
 	}
 
+	if concurrency < 1 {
+		return &Result{Error: fmt.Errorf("concurrency must be positive")}
+	}
 	if concurrency > len(servers) {
 		concurrency = len(servers)
 	}
-
 	selected := servers[:concurrency]
-
-	if len(selected) == 1 {
-		return c.Query(ctx, msg, selected[0])
-	}
-
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	results := make(chan *Result, len(selected))
 	for _, addr := range selected {
-		go func(a string) {
-			results <- c.Query(ctx, msg, a)
-		}(addr)
+		go func(a string) { results <- c.Query(ctx, msg.Copy(), a) }(addr)
 	}
-
-	var best *Result
-	for i := 0; i < len(selected); i++ {
-		r := <-results
-		if r.Error == nil {
-			if best == nil || r.Latency < best.Latency {
-				best = r
+	var last *Result
+	for range selected {
+		select {
+		case <-ctx.Done():
+			return &Result{Error: ctx.Err()}
+		case r := <-results:
+			if r.Error == nil && r.Msg != nil && (r.Msg.Rcode == dns.RcodeSuccess || r.Msg.Rcode == dns.RcodeNameError) {
+				return r
 			}
+			last = r
 		}
 	}
-
-	if best == nil {
-		return &Result{
-			Error:      fmt.Errorf("all upstream servers failed"),
-			ServerUsed: servers[0],
-		}
+	if last != nil && last.Error != nil {
+		return last
 	}
-
-	return best
+	return &Result{Error: fmt.Errorf("all upstream servers failed"), ServerUsed: servers[0]}
 }
 
 func (c *DNSClient) queryDNS(ctx context.Context, msg *dns.Msg, uc *upstreamClient, start time.Time) *Result {
 	addr := ensurePort(uc.config.Address, "53")
 
 	r, _, err := uc.dnsClient.ExchangeContext(ctx, msg, addr)
+	if err == nil && r.Truncated && uc.config.Protocol == ProtoUDP {
+		tcp := *uc.dnsClient
+		tcp.Net = "tcp"
+		r, _, err = tcp.ExchangeContext(ctx, msg, addr)
+	}
 	latency := time.Since(start)
 
 	if err != nil {
@@ -292,15 +299,21 @@ func (c *DNSClient) queryDoH(ctx context.Context, msg *dns.Msg, uc *upstreamClie
 		return &Result{Error: err, ServerUsed: uc.config.Address}
 	}
 
-	url := strings.TrimSuffix(uc.config.Address, "/") + "?dns=" + dnsMsgToBase64URL(packed)
+	u, err := url.Parse(uc.config.Address)
+	if err != nil {
+		return &Result{Error: err}
+	}
+	query := u.Query()
+	query.Set("dns", dnsMsgToBase64URL(packed))
+	u.RawQuery = query.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
 	if err != nil {
 		return &Result{Error: err, ServerUsed: uc.config.Address}
 	}
 	req.Header.Set("Accept", "application/dns-message")
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.doHTTP(req)
 	latency := time.Since(start)
 
 	if err != nil {
@@ -314,7 +327,7 @@ func (c *DNSClient) queryDoH(ctx context.Context, msg *dns.Msg, uc *upstreamClie
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
 		return &Result{
 			Error:      fmt.Errorf("DoH server returned %d: %s", resp.StatusCode, string(body)),
 			Latency:    latency,
@@ -322,11 +335,14 @@ func (c *DNSClient) queryDoH(ctx context.Context, msg *dns.Msg, uc *upstreamClie
 		}
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
 	if err != nil {
 		return &Result{Error: err, Latency: latency, ServerUsed: uc.config.Address}
 	}
 
+	if len(body) > 65535 {
+		return &Result{Error: fmt.Errorf("DoH response too large")}
+	}
 	r := new(dns.Msg)
 	if err := r.Unpack(body); err != nil {
 		return &Result{Error: err, Latency: latency, ServerUsed: uc.config.Address}
@@ -342,7 +358,19 @@ func (c *DNSClient) queryDoH(ctx context.Context, msg *dns.Msg, uc *upstreamClie
 func (c *DNSClient) SetTimeout(timeout time.Duration) {
 	c.mu.Lock()
 	c.timeout = timeout
-	c.httpClient.Timeout = timeout
+	hc := *c.httpClient
+	hc.Timeout = timeout
+	c.httpClient = &hc
+	for addr, uc := range c.upstreams {
+		cp := *uc
+		if uc.dnsClient != nil {
+			dc := *uc.dnsClient
+			dc.ReadTimeout = timeout
+			dc.WriteTimeout = timeout
+			cp.dnsClient = &dc
+		}
+		c.upstreams[addr] = &cp
+	}
 	c.mu.Unlock()
 }
 
@@ -368,62 +396,37 @@ type UpstreamStatusInfo struct {
 
 func (c *DNSClient) UpstreamStatuses() map[string]*UpstreamStatusInfo {
 	c.mu.RLock()
-	defer c.mu.RUnlock()
-
-	statuses := make(map[string]*UpstreamStatusInfo)
-	for addr, uc := range c.upstreams {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		msg := new(dns.Msg)
-		msg.SetQuestion(".", dns.TypeNS)
-		msg.RecursionDesired = true
-		msg.SetEdns0(uint16(DefaultEDNSSize), false)
-
-		start := time.Now()
-		result := c.Query(ctx, msg, addr)
-		latency := time.Since(start)
-		cancel()
-
-		info := &UpstreamStatusInfo{}
-
-		// 即时探测状态（up/down）
-		if result.Error != nil {
-			info.Status = "down"
-			info.AvgLatencyMs = 0
-		} else {
-			info.Status = "up"
-			info.AvgLatencyMs = float64(latency.Microseconds()) / 1000.0
+	snapshot := make(map[string]*upstreamClient, len(c.upstreams))
+	for a, u := range c.upstreams {
+		snapshot[a] = u
+	}
+	c.mu.RUnlock()
+	statuses := make(map[string]*UpstreamStatusInfo, len(snapshot))
+	for addr, uc := range snapshot {
+		stat := uc.stats.Snapshot()
+		bs := uc.breaker.Snapshot()
+		status := "unknown"
+		if stat.Requests > 0 {
+			status = "up"
+			if bs.CurrentState != "closed" || stat.Successes == 0 {
+				status = "down"
+			}
 		}
-
-		// 合并统计与熔断快照
-		if uc.stats != nil {
-			snap := uc.stats.Snapshot()
-			info.Requests = snap.Requests
-			info.Successes = snap.Successes
-			info.Failures = snap.Failures
-			info.Timeouts = snap.Timeouts
-			info.P95LatencyMs = snap.P95LatencyMs
-			info.P99LatencyMs = snap.P99LatencyMs
-			info.AvgLatencyMsHist = snap.AvgLatencyMs
-		}
-		if uc.breaker != nil {
-			bsnap := uc.breaker.Snapshot()
-			info.CurrentState = bsnap.CurrentState
-			info.TripCount = bsnap.TripCount
-			info.RecoverCount = bsnap.RecoverCount
-		}
-		if uc.config.Protocol != "" {
-			info.Protocol = string(uc.config.Protocol)
-		}
-
-		statuses[addr] = info
+		statuses[addr] = &UpstreamStatusInfo{Status: status, AvgLatencyMs: stat.AvgLatencyMs, Requests: stat.Requests, Successes: stat.Successes, Failures: stat.Failures, Timeouts: stat.Timeouts, P95LatencyMs: stat.P95LatencyMs, P99LatencyMs: stat.P99LatencyMs, AvgLatencyMsHist: stat.AvgLatencyMs, CurrentState: bs.CurrentState, TripCount: bs.TripCount, RecoverCount: bs.RecoverCount, Protocol: string(uc.config.Protocol)}
 	}
 	return statuses
+}
+func (c *DNSClient) doHTTP(r *http.Request) (*http.Response, error) {
+	c.mu.RLock()
+	hc := c.httpClient
+	c.mu.RUnlock()
+	return hc.Do(r)
 }
 
 func ensurePort(addr, defaultPort string) string {
 	_, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return net.JoinHostPort(addr, defaultPort)
+		return net.JoinHostPort(strings.Trim(addr, "[]"), defaultPort)
 	}
 	return addr
 }

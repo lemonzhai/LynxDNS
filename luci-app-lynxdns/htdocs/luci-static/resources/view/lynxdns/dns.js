@@ -1,81 +1,148 @@
 'use strict';
 'require view';
-'require ui';
+'require view.lynxdns.ui as app';
 
 var apiBase;
 var domesticList, remoteList, defaultSelect, bootstrapList;
 
-function showToast(msg) {
-	var existing = document.querySelectorAll('.lynxdns-toast');
-	existing.forEach(function(el) { el.remove(); });
-	var t = E('div', { 'class': 'lynxdns-toast' }, msg);
-	document.body.appendChild(t);
-	setTimeout(function() { if (t.parentNode) t.remove(); }, 2500);
-}
+function showToast(msg) { app.toast(msg); }
 
 function apiCall(method, path, data) {
-	return new Promise(function(resolve) {
-		var xhr = new XMLHttpRequest();
-		xhr.open(method, apiBase + path, true);
-		if (data) xhr.setRequestHeader('Content-Type', 'application/json');
-		xhr.onreadystatechange = function() {
-			if (xhr.readyState === 4) {
-				try { resolve(JSON.parse(xhr.responseText || '{}')); }
-				catch (e) { resolve({ code: 500, message: '解析错误' }); }
-			}
-		};
-		xhr.send(data ? JSON.stringify(data) : null);
-	});
+	return app.request(apiBase, method, path, data);
 }
 
 function apiGet(p) { return apiCall('GET', p, null); }
 function apiPatch(p, d) { return apiCall('PATCH', p, d); }
 
-function fieldRow(label, content) {
-	return E('div', { 'class': 'cbi-value' }, [
-		E('label', { 'class': 'cbi-value-title' }, label),
-		E('div', { 'class': 'cbi-value-field' }, (typeof content === 'string') ? [E('span', {}, content)] : [content])
-	]);
+var protocols = ['DoH', 'DoT', 'UDP', 'TCP'];
+var presets = {
+	domestic: [
+		['阿里公共 DNS', 'https://dns.alidns.com/dns-query', 'tls://dns.alidns.com:853', 'udp://223.5.5.5:53', 'tcp://223.5.5.5:53'],
+		['腾讯 DNSPod', 'https://doh.pub/dns-query', 'tls://dot.pub:853', 'udp://119.29.29.29:53', 'tcp://119.29.29.29:53']
+	],
+	remote: [
+		['Cloudflare', 'https://cloudflare-dns.com/dns-query', 'tls://one.one.one.one:853', 'udp://1.1.1.1:53', 'tcp://1.1.1.1:53'],
+		['Google DNS', 'https://dns.google/dns-query', 'tls://dns.google:853', 'udp://8.8.8.8:53', 'tcp://8.8.8.8:53']
+	]
+};
+
+function addressInfo(value, udpOnly) {
+	var explicit = value.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
+	var protocol = explicit ? explicit[1] : 'udp';
+	var labels = { https: 'DoH', tls: 'DoT', udp: 'UDP', tcp: 'TCP' };
+	if (!Object.prototype.hasOwnProperty.call(labels, protocol) || (udpOnly && protocol !== 'udp'))
+		return { message: udpOnly ? '引导 DNS 仅支持 UDP 地址' : '仅支持 UDP、TCP、DoT（tls://）或 DoH（https://）' };
+
+	try {
+		var u = new URL(explicit ? value : 'udp://' + value);
+		if (/\s|\\|#/.test(value) || !u.hostname || u.username || u.password || u.port === '0' ||
+			(protocol !== 'https' && (u.pathname || u.search))) throw new Error('address');
+		var key = protocol === 'https' ? u.href : protocol + '://' + u.hostname.toLowerCase() + ':' + (u.port || (protocol === 'tls' ? '853' : '53'));
+		return { key: key, label: labels[protocol] };
+	} catch (err) {
+		return { message: '请输入有效的服务器地址和端口' };
+	}
 }
 
-function createDnsList(items, placeholder) {
-	var container = E('div', { 'class': 'dns-list-container', 'style': 'margin-bottom:5px' });
-	var list = items || [];
-
-	function renderItem(addr) {
-		var row = E('div', { 'style': 'display:flex;margin-bottom:4px;gap:4px' }, [
-			E('input', {
-				'type': 'text', 'class': 'cbi-input-text',
-				'value': addr, 'placeholder': placeholder
-			}),
-			E('button', {
-				'class': 'cbi-button cbi-button-remove',
-				'type': 'button', 'style': 'min-width:30px',
-				'click': function() { row.parentNode.removeChild(row); }
-			}, 'x')
-		]);
-		container.appendChild(row);
+function createDnsList(items, group, name) {
+	var providers = presets[group];
+	var rows = E('div', { 'class': 'lynxdns-dns-rows' });
+	var notice = E('div', { 'class': 'lynxdns-dns-notice', role: 'status' });
+	var picker;
+	if (providers) {
+		var options = [E('option', { value: '', disabled: '', selected: '' }, '选择模板或自定义'), E('option', { value: 'custom' }, '自定义')];
+		protocols.forEach(function(protocol, i) {
+			options.push(E('optgroup', { label: protocol }, providers.map(function(provider) {
+				return E('option', { value: provider[i + 1] }, provider[0] + ' · ' + protocol);
+			})));
+		});
+		picker = E('select', { 'class': 'cbi-input-select', 'aria-label': name + ' 模板' }, options);
 	}
 
-	list.forEach(renderItem);
-
 	var addBtn = E('button', {
-		'class': 'cbi-button cbi-button-add',
-		'type': 'button',
-		'click': function() { renderItem(''); }
+		'class': 'cbi-button cbi-button-add', type: 'button', 'aria-label': '添加' + name
 	}, '添加');
-	container.appendChild(addBtn);
-
-	container.getValues = function() {
-		var inputs = container.querySelectorAll('input[type="text"]');
-		var vals = [];
-		inputs.forEach(function(inp) {
-			if (inp.value.trim()) vals.push(inp.value.trim());
+	var toolbar = E('div', { 'class': 'lynxdns-dns-tools' }, picker ? [picker, addBtn] : [addBtn]);
+	var container = E('div', { 'class': 'lynxdns-dns-list' }, [rows, toolbar, notice]);
+	function allInputs() { return Array.from(rows.querySelectorAll('input')); }
+	function labelRows() {
+		Array.from(rows.children).forEach(function(row, i) {
+			row.querySelector('input').setAttribute('aria-label', name + ' 地址 ' + (i + 1));
+			row.querySelector('button').setAttribute('aria-label', '移除' + name + ' 地址 ' + (i + 1));
 		});
-		return vals;
-	};
+	}
+	function renderItem(addr, focus) {
+		var input = E('input', {
+			type: 'text', 'class': 'cbi-input-text', value: addr, required: '',
+			placeholder: group === 'bootstrap' ? 'udp://223.5.5.5:53' : '例如 https://dns.example.com/dns-query',
+			spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off'
+		});
+		var protocol = E('span', { 'class': 'lynxdns-dns-protocol', 'aria-hidden': 'true' });
+		function updateProtocol() {
+			protocol.textContent = addressInfo(input.value.trim(), group === 'bootstrap').label || '—';
+		}
+		input.addEventListener('input', function() {
+			allInputs().forEach(function(field) { field.setCustomValidity(''); });
+			notice.textContent = '';
+			updateProtocol();
+		});
+		var remove = E('button', {
+			'class': 'cbi-button cbi-button-remove', type: 'button', title: '移除'
+		}, '×');
+		var row = E('div', { 'class': 'lynxdns-dns-row' }, [protocol, input, remove]);
+		remove.addEventListener('click', function() {
+			var next = row.nextElementSibling || row.previousElementSibling;
+			row.remove();
+			allInputs().forEach(function(field) { field.setCustomValidity(''); });
+			labelRows();
+			notice.textContent = '';
+			(next ? next.querySelector('input') : picker || addBtn).focus();
+		});
+		rows.appendChild(row);
+		updateProtocol();
+		if (focus) { labelRows(); input.focus(); }
+	}
 
+	(Array.isArray(items) ? items : []).forEach(function(addr) { if (addr) renderItem(addr, false); });
+	labelRows();
+	if (picker) {
+		addBtn.disabled = !picker.value;
+		picker.addEventListener('change', function() { addBtn.disabled = !picker.value; notice.textContent = ''; });
+	}
+	addBtn.addEventListener('click', function() {
+		var value = picker ? picker.value : 'custom';
+		if (!value) return;
+		if (value !== 'custom') {
+			var key = addressInfo(value, false).key;
+			var existing = allInputs().find(function(input) { return addressInfo(input.value.trim(), false).key === key; });
+			if (existing) {
+				notice.textContent = '此服务器已在列表中';
+				existing.focus();
+				return;
+			}
+		}
+		notice.textContent = '';
+		renderItem(value === 'custom' ? '' : value, true);
+		if (picker) { picker.value = ''; addBtn.disabled = true; }
+	});
+
+	container.validate = function() {
+		var seen = new Set();
+		allInputs().forEach(function(input) {
+			var value = input.value.trim();
+			var info = addressInfo(value, group === 'bootstrap');
+			input.setCustomValidity(!value ? '请输入服务器地址，或移除空白项' : info.message || (seen.has(info.key) ? '此服务器已在列表中' : ''));
+			if (info.key) seen.add(info.key);
+		});
+	};
+	container.getValues = function() { return allInputs().map(function(input) { return input.value.trim(); }); };
 	return container;
+}
+
+function listSection(items, group, name, title) {
+	var list = createDnsList(items, group, name);
+	var section = E('fieldset', { 'class': 'cbi-section lynxdns-dns-section' }, [E('legend', {}, title), list]);
+	return { list: list, section: section };
 }
 
 return view.extend({
@@ -85,65 +152,45 @@ return view.extend({
 	},
 
 	render: function(data) {
-		if (!document.querySelector('link[href*="lynxdns.css"]')) {
-			document.head.appendChild(E('link', { 'rel': 'stylesheet', 'type': 'text/css', 'href': '/luci-static/lynxdns.css' }));
-		}
-		var config = (data && data.code === 0) ? data.data : {};
+
+		var config = (data && data.code === 0) ? (data.data || {}) : {};
 		var dns = config.dns || {};
 
-		var m = E('div', { 'class': 'cbi-map' }, [
-			E('div', { 'class': 'cbi-map-descr' }, '配置国内外 DNS 上游服务器，支持 UDP、DoT、DoH 等多种协议。')
-		]);
+		var m = E('div', { 'class': 'cbi-map lynxdns-page-dns' });
 
-		domesticList = createDnsList(dns.domestic || ['udp://223.5.5.5:53', 'udp://119.29.29.29:53'], 'udp://223.5.5.5:53');
-		var domesticSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, '国内 DNS 服务器'),
-			E('div', { 'class': 'cbi-section-descr' }, '用于解析国内域名的 DNS 服务器。推荐：阿里 DNS、腾讯 DNS、百度 DNS。')
-		]);
-		domesticSection.appendChild(E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, '服务器列表'),
-			E('div', { 'class': 'cbi-value-field' }, [domesticList])
-		]));
-		m.appendChild(domesticSection);
+		var domestic = listSection(dns.domestic, 'domestic', '国内 DNS', '国内 DNS 服务器');
+		var remote = listSection(dns.remote, 'remote', '远程 DNS', '远程 DNS 服务器');
+		domesticList = domestic.list;
+		remoteList = remote.list;
+		m.append(domestic.section, remote.section);
 
-		remoteList = createDnsList(dns.remote || ['tls://8.8.8.8:853'], '');
-		var remoteSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, '远程 DNS 服务器'),
-			E('div', { 'class': 'cbi-section-descr' }, '用于解析海外域名的 DNS 服务器。推荐：Cloudflare DoT、Google DoH。')
-		]);
-		remoteSection.appendChild(E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, '服务器列表'),
-			E('div', { 'class': 'cbi-value-field' }, [remoteList])
-		]));
-		m.appendChild(remoteSection);
-
-		defaultSelect = E('select', { 'class': 'cbi-input-select' }, [
+		defaultSelect = E('select', { 'class': 'cbi-input-select', 'aria-label': '默认 DNS 服务器' }, [
 			E('option', { 'value': 'domestic' }, '国内 DNS'),
 			E('option', { 'value': 'remote' }, '远程 DNS')
 		]);
 		defaultSelect.value = (dns.default === 'remote') ? 'remote' : 'domestic';
-		var defaultSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, '默认 DNS'),
-			E('div', { 'class': 'cbi-section-descr' }, '未匹配任何规则的域名所使用的默认 DNS 服务器。推荐使用国内 DNS。')
+		var defaultSection = E('fieldset', { 'class': 'cbi-section lynxdns-dns-section' }, [
+			E('legend', {}, '默认 DNS'), E('div', { 'class': 'lynxdns-dns-default' }, defaultSelect)
 		]);
-		defaultSection.appendChild(fieldRow('默认 DNS 服务器', defaultSelect));
 		m.appendChild(defaultSection);
 
-		bootstrapList = createDnsList(dns.bootstrap || ['udp://223.5.5.5:53', 'udp://119.29.29.29:53'], 'udp://223.5.5.5:53');
-		var bootstrapSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, '引导 DNS'),
-			E('div', { 'class': 'cbi-section-descr' }, '用于解析 DoH/DoT 服务器域名的引导 DNS。请使用普通的 UDP DNS 服务器。')
-		]);
-		bootstrapSection.appendChild(E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, '服务器列表'),
-			E('div', { 'class': 'cbi-value-field' }, [bootstrapList])
-		]));
-		m.appendChild(bootstrapSection);
+		var bootstrap = listSection(dns.bootstrap, 'bootstrap', '引导 DNS', '引导 DNS（UDP）');
+		bootstrapList = bootstrap.list;
+		var bootstrapNote = E('p', {
+			id: 'lynxdns-bootstrap-note', 'class': 'lynxdns-dns-description'
+		}, '用于查询上游 DNS 服务器的 IP。当前版本未使用此设置，可留空。');
+		bootstrap.section.setAttribute('aria-describedby', bootstrapNote.id);
+		bootstrapList.before(bootstrapNote);
+		m.appendChild(bootstrap.section);
 
-		return m;
+		if (!data || data.code !== 0) app.block(m);
+		m.lynxdnsSave = this.saveSettings.bind(this);
+		return app.mount(m, 'DNS 服务器');
 	},
 
-	handleSaveApply: function(ev) {
+	saveSettings: function(ev) {
+		[domesticList, remoteList, bootstrapList].forEach(function(list) { list.validate(); });
+		if (!app.validate()) return Promise.resolve();
 		var patchData = {
 			dns: {
 				domestic: domesticList.getValues(),
@@ -152,16 +199,16 @@ return view.extend({
 				bootstrap: bootstrapList.getValues()
 			}
 		};
-		apiPatch('/config', patchData).then(function(resp) {
+		return apiPatch('/config', patchData).then(function(resp) {
 			if (resp.code === 0) {
-				showToast('DNS 设置已保存并热加载完成。');
+				showToast('已保存');
 			} else {
 				showToast('保存失败：' + (resp.message || '未知错误'));
 			}
 		});
 	},
 
-	handleSave: function(ev) {
-		return this.handleSaveApply(ev);
-	}
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
 });
