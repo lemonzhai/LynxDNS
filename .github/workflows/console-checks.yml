@@ -1,0 +1,36 @@
+name: Standalone console checks
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: lynxdns-core/go.mod
+          cache-dependency-path: lynxdns-core/go.sum
+      - run: npm ci
+        working-directory: web
+      - run: npm run generate:api && git diff --exit-code -- src/api-types.ts
+        working-directory: web
+      - run: npm run test && npm run build && npm audit --audit-level=moderate
+        working-directory: web
+      - run: go test -race ./... && go vet ./...
+        working-directory: lynxdns-core
+      - run: npx playwright install --with-deps chromium && npm run test:e2e
+        working-directory: web
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./cmd/lynxdns
+        working-directory: lynxdns-core
+      - run: python scripts/build-console-release.py --version 0.0.0 --output /tmp/lynxdns-release --skip-web-build
