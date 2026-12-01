@@ -2,21 +2,36 @@
 
 # 🐱 LynxDNS
 
-**面向 OpenWrt / iStoreOS 的 DNS 分流器，提供 LuCI 管理页和独立 Web 控制台。**
+**给 OpenWrt / iStoreOS 用的开源 DNS 分流工具：国内、远程 DNS 分开配，三档决定怎么走，每条查询的结果都能查。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform: OpenWrt](https://img.shields.io/badge/Platform-OpenWrt-orange.svg)](https://openwrt.org)
 
-[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [更新记录](CHANGELOG.md) · [运行与开发](docs/running-and-development.md)
+[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [三档怎么选](#dns-分流三档怎么选) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
 
 </div>
 
-## 功能
+> **先试，再接管全网。** 安装默认不改 DHCP 或防火墙，也不会替换系统 DNS。启动服务后，可先向路由器的 `5334` 端口发几条测试查询，在控制台确认分流结果，再决定是否让全网使用。
 
-- 按自定义规则、GeoSite、GeoIP 和默认策略分流，可为国内和远程查询分别配置上游。支持 UDP、TCP、DoT 和 DoH。
-- 提供 DNS 缓存、懒缓存、广告过滤与 DNS 泄漏保护。Geo 和广告规则数据由运行中的服务管理，不需要从源码目录手动复制。
-- 在 LuCI 管理服务与监听设置；在独立控制台查看查询趋势、上游状态、查询记录和运行日志，也可编辑 DNS 上游及分流规则。
-- 覆盖安装时保留已有配置、规则和数据。启动后的健康检查失败时，安装器会恢复旧版本。
+## DNS 分流三档怎么选
+
+国内和远程规则都匹配时，哪组 DNS 优先？两组都没匹配时，又该交给谁？LynxDNS 用三档来决定。
+
+![LynxDNS 分流三档：宽松、标准、严格](docs/screenshots/routing-modes.png)
+
+| 模式 | 国内和远程都匹配 | 未匹配的公网域名 |
+| --- | --- | --- |
+| **宽松 · 日常上网少折腾** | 优先国内 DNS | 用你设置的默认 DNS，初始为国内 |
+| **标准 · 拿不准就交给远程** | 优先远程 DNS | 用远程 DNS |
+| **严格 · 没匹配就不查** | 优先远程 DNS | 直接拦截，部分网站可能打不开 |
+
+自定义规则优先。标准和严格对未匹配域名的处理，需要国内、远程两组 GeoSite 分类数据都可用，否则走默认 DNS。设置入口：Web 控制台「高级设置 → 解析与防护 → 防护模式」。
+
+## DNS 出问题，不用翻日志猜
+
+- **查一条请求**：按域名、客户端或上游筛选，查看实际用了哪个上游、用了多久，还是命中了缓存或被规则拦截。
+- **看哪组上游不稳**：控制台可查看查询趋势，以及各上游的延迟和超时次数。
+- **在路由器上管理**：LuCI 管理服务与监听；独立 Web 控制台可编辑上游和分流规则。支持 UDP、TCP、DoT、DoH，以及 DNS 缓存、懒缓存和广告过滤。
 
 ## 界面预览
 
@@ -75,10 +90,15 @@ sh /tmp/lynxdns_1.0.4_all_luci.run --arch aarch64  # 仅在确认设备架构后
 
 ### 升级和回滚
 
-手动升级时，从 Releases 下载并校验新 `.run`，然后按安装步骤覆盖执行。如果服务原先运行，新程序必须通过健康检查才能完成切换；如果原先停止，安装后保持停止。显式 `--rollback` 会恢复最近一次成功安装前的快照，也可能还原当时的配置与规则，执行前请备份。GitHub Releases 的 `.run` 下载与控制台内置的内核更新不是同一条通道；后者须由管理员另行配置可信签名仓库。
+手动升级时，从 Releases 下载并校验新 `.run`，然后按安装步骤覆盖执行。覆盖安装时保留已有配置、规则和数据。如果服务原先运行，新程序必须通过健康检查才能完成切换，失败时安装器会恢复旧版本；如果服务原先停止，安装后保持停止。显式 `--rollback` 会恢复最近一次成功安装前的快照，也可能还原当时的配置与规则，执行前请备份。GitHub Releases 的 `.run` 下载与控制台内置的内核更新不是同一条通道；后者须由管理员另行配置可信签名仓库。
+
+## 试用反馈
+
+欢迎在 [Issues](https://github.com/lemonzhai/LynxDNS/issues) 分享你的设备型号、OpenWrt / iStoreOS 版本、LynxDNS 版本和使用的分流模式。遇到问题时，带上复现步骤和脱敏后的报错；请勿提交密码、密钥或完整查询日志。
 
 ## 文档与源码
 
+- [更新记录](CHANGELOG.md)
 - [运行与开发指南](docs/running-and-development.md)：本地启动、构建、测试与安装包制作。
 - [OpenWrt 安装、升级与回滚](scripts/README-openwrt.md)：`.run` 参数、备份恢复和控制台监听行为。
 - [内核开发指南](lynxdns-core/docs/LynxDNS_Kernel_Guide.md) · [内部 API](lynxdns-core/docs/LynxDNS_API_Protocol.md) · [控制台 API（OpenAPI）](docs/web-api.yaml)
