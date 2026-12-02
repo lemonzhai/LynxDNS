@@ -1,0 +1,10 @@
+title: LynxDNS 文档
+url: https://lemonzhai.github.io
+baseurl: /LynxDNS
+markdown: kramdown
+kramdown:
+  input: GFM
+exclude:
+  - running-and-development.md
+  - web-api.yaml
+  - screenshots

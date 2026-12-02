@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title | escape }}{% unless page.url == '/' %} | {{ site.title | escape }}{% endunless %}</title>
+  <meta name="description" content="{{ page.description | escape }}">
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <link rel="sitemap" type="application/xml" href="{{ '/sitemap.xml' | relative_url }}">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:type" content="{% if page.url == '/' %}website{% else %}article{% endif %}">
+  <meta property="og:title" content="{{ page.title | escape }}">
+  <meta property="og:description" content="{{ page.description | escape }}">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  {% if page.image %}<meta property="og:image" content="{{ page.image | absolute_url }}">{% endif %}
+  <link rel="stylesheet" href="{{ '/assets/docs.css' | relative_url }}">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav" aria-label="站点导航">
+      <a class="brand" href="{{ '/' | relative_url }}">LynxDNS <span>文档</span></a>
+      <div class="links">
+        <a href="https://github.com/lemonzhai/LynxDNS">GitHub</a>
+        <a href="https://github.com/lemonzhai/LynxDNS/releases">下载</a>
+      </div>
+    </nav>
+  </header>
+  <main class="reading">
+    {{ content | replace: '<img ', '<img loading="lazy" decoding="async" ' }}
+  </main>
+  <footer class="site-footer">
+    <a href="https://github.com/lemonzhai/LynxDNS">LynxDNS 开源项目</a> ·
+    <a href="https://github.com/lemonzhai/LynxDNS/issues">文档与使用反馈</a>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,42 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b1726;
+  --panel: #102136;
+  --text: #e6eef6;
+  --secondary: #a7bed0;
+  --line: #2c4054;
+  --accent: #81eace;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 1rem/1.8 system-ui, "Microsoft YaHei", "PingFang SC", sans-serif;
+  overflow-wrap: break-word;
+}
+a { color: var(--accent); text-underline-offset: .19em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.site-header { border-bottom: 1px solid var(--line); }
+.nav, .reading, .site-footer { width: min(100% - 2.5rem, 53rem); margin-inline: auto; }
+.nav { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4rem; }
+.nav a { text-decoration: none; }
+.nav a:hover { text-decoration: underline; }
+.nav .brand { font-weight: 750; color: var(--text); }
+.nav .brand span, .site-footer { color: var(--secondary); }
+.links { display: flex; gap: 1rem; }
+.reading { padding: clamp(2rem, 6vw, 4rem) 0 2rem; }
+h1, h2, h3 { line-height: 1.36; letter-spacing: .005em; }
+h1 { font-size: clamp(1.85rem, 5vw, 2.75rem); margin: 0 0 1.4rem; }
+h2 { font-size: 1.5rem; margin: 2.6rem 0 1rem; padding-bottom: .45rem; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.18rem; margin: 1.8rem 0 .7rem; }
+blockquote { margin: 1.3rem 0; border-inline-start: .2rem solid var(--accent); padding: .55rem 1rem; background: var(--panel); }
+blockquote p { margin: .25rem 0; }
+p, li { margin-block: .55rem; }
+ol, ul { padding-left: 1.5rem; }
+img { display: block; height: auto; max-width: 100%; margin: 1.25rem auto; border: 1px solid var(--line); border-radius: .6rem; }
+code { font-family: Consolas, ui-monospace, monospace; font-size: .92em; padding: .08em .24em; background: var(--panel); border-radius: .2rem; }
+pre { padding: .85rem 1rem; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: .5rem; }
+pre code { padding: 0; }
+.site-footer { border-top: 1px solid var(--line); padding: 1.25rem 0 2rem; font-size: .9rem; }
+@media (max-width: 360px) { .nav, .reading, .site-footer { width: calc(100% - 1.5rem); } }

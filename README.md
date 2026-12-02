@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform: OpenWrt](https://img.shields.io/badge/Platform-OpenWrt-orange.svg)](https://openwrt.org)
 
-[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [三档怎么选](#dns-分流三档怎么选) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
+[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [iStoreOS 图文教程](docs/guides/istoreos-dns/index.md) · [三档怎么选](#dns-分流三档怎么选) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
 
 </div>
 
@@ -44,6 +44,8 @@
 | [![自定义规则](docs/screenshots/rules.png)](docs/screenshots/rules.png) | [![查询记录](docs/screenshots/logs.png)](docs/screenshots/logs.png) |
 
 ## OpenWrt / iStoreOS 快速安装
+
+> **想用 iStoreOS 网页安装，不想敲命令？** 先看 [iStoreOS 图文教程](docs/guides/istoreos-dns/index.md)：从上传 `.run` 到接入 AdGuard Home，再验证 DNS 分流。下方是通用的 SSH 安装方式。
 
 1. 打开 [Releases](https://github.com/lemonzhai/LynxDNS/releases)，下载目标版本的 `lynxdns_版本_all_luci.run` 和 `SHA256SUMS`。从 v1.0.4 起，新版 Release 提供 SHA-256 校验文件，且该版本的发行说明会注明打包架构与实机验证范围。
 2. 在有 `sha256sum` 的电脑上核对文件。上传 `.run` 到路由器后，以 root 通过 SSH 执行安装。以下以 v1.0.4 为例：
