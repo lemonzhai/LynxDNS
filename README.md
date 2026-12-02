@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform: OpenWrt](https://img.shields.io/badge/Platform-OpenWrt-orange.svg)](https://openwrt.org)
 
-[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [iStoreOS 图文教程](docs/guides/istoreos-dns/index.md) · [三档怎么选](#dns-分流三档怎么选) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
+[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [iStoreOS 图文教程](https://lemonzhai.github.io/LynxDNS/guides/istoreos-dns/) · [三档怎么选](#dns-分流三档怎么选) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
 
 </div>
 
