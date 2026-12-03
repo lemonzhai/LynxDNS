@@ -8,7 +8,9 @@ image: /guides/istoreos-dns/images/cover.png
 
 # iStoreOS 家庭 DNS 分流实战：AdGuard Home + LynxDNS + OpenClash
 
-网络动不动就转圈？如果 AdGuard Home 把 DNS 查询全部交给 OpenClash，OpenClash 更新、重启或上游不可用时，日常网站也可能受影响。这篇教程把两件事拆开：**AdGuard Home 接收并过滤查询，LynxDNS 选择 DNS 上游，已有的 OpenClash 继续处理网页连接规则。**
+**OpenClash 节点掉线，为什么淘宝也转圈？** 如果 AdGuard Home 把 DNS 查询全部交给 OpenClash，后者重启或上游故障，国内网站也可能拿不到地址。也有另一种情况：DNS 已经查到地址，但网页连接本身走了那个故障节点。
+
+**这套方案把两件事分开：** AdGuard Home 接收并过滤 DNS 查询，LynxDNS 选择向哪组 DNS 查询；电脑拿到地址后，OpenClash 再按规则决定网页连接直连还是走代理。要让国内网站不被节点掉线拖累，**国内 DNS 上游必须不依赖这个节点，网站连接也必须确实命中 `DIRECT`**。只满足其中一项还不够。
 
 > **适用范围：** 三个服务运行在同一台 iStoreOS。本例在独立 iStoreOS 24.10.8 测试机上验证了 IPv4 UDP/53 的 DNS 接入；OpenClash 使用 Redir-Host（TUN-混合）和 Rule。第五节是节点故障的自测方法，不是实测结果。没有 OpenClash 时，也可以参考 LynxDNS 安装和 AdGuard Home 上游配置。
 
@@ -161,6 +163,8 @@ image: /guides/istoreos-dns/images/cover.png
 - **严格：没匹配就不查。** 两边都匹配还是远程优先；没人认领的公网域名直接拦。某个网站突然打不开时，别急着换 DNS，先去查询记录看是不是这档拦的。
 
 入口：**「高级设置 → 解析与防护 → 防护模式」**。自定义规则优先；标准和严格模式下，两组 GeoSite 数据不全时，未匹配的公网域名仍走默认 DNS。日常先用 **宽松 + 默认国内 DNS**，有需要再加规则。
+
+想看同一批域名在三档下的实际应答，以及 GeoSite 分类缺失时的变化？看 [LynxDNS 三档 DNS 分流实测]({{ '/guides/dns-routing-modes/' | relative_url }})。
 
 ## 七、上线前检查三件事
 

@@ -6,4 +6,5 @@ permalink: /sitemap.xml
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>{{ '/' | absolute_url }}</loc></url>
   <url><loc>{{ '/guides/istoreos-dns/' | absolute_url }}</loc></url>
+  <url><loc>{{ '/guides/dns-routing-modes/' | absolute_url }}</loc></url>
 </urlset>
