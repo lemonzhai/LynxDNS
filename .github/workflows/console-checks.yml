@@ -29,10 +29,14 @@ jobs:
         working-directory: web
       - run: go test -race ./... && go vet ./...
         working-directory: lynxdns-core
+      - name: Check Go dependencies
+        working-directory: lynxdns-core
+        # Let the scanner and its go list subprocess use the module's selected toolchain.
+        run: |
+          export PATH="$(go env GOROOT)/bin:$PATH"
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/lynxdns
       - run: npx playwright install --with-deps chromium && npm run test:e2e
         working-directory: web
-      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./cmd/lynxdns
-        working-directory: lynxdns-core
       - run: python scripts/build-console-release.py --version 0.0.0 --output /tmp/lynxdns-release --skip-web-build
       - name: Validate release packaging
         run: |
