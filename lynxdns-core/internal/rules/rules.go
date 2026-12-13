@@ -1,15 +1,17 @@
 package rules
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/miekg/dns"
+	"golang.org/x/net/idna"
+	"math"
 	"net"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
-	"golang.org/x/net/idna"
-	"github.com/miekg/dns"
 )
 
 type RuleType string
@@ -19,6 +21,7 @@ const (
 	TypeDomestic RuleType = "domestic"
 	TypeRedirect RuleType = "redirect"
 	TypeBlock    RuleType = "block"
+	TypeAllow    RuleType = "allow"
 )
 
 type MatchMode string
@@ -36,6 +39,7 @@ type Rule struct {
 	Type      RuleType  `json:"type"`
 	Domain    string    `json:"domain"`
 	Target    string    `json:"target"`
+	TTL       *uint32   `json:"ttl,omitempty"`
 	Enabled   *bool     `json:"enabled"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
@@ -50,6 +54,7 @@ type MatchResult struct {
 	Matched    bool
 	RuleType   RuleType
 	Target     string
+	TTL        *uint32
 	RuleID     string
 	RuleDomain string
 }
@@ -78,16 +83,11 @@ func boolVal(b *bool) bool {
 }
 
 func (e *Engine) Add(rtype RuleType, domain string, target string, enabled bool) (*Rule, error) {
-	r := &Rule{
+	return e.AddWithTTL(rtype, domain, target, enabled, nil)
+}
 
-		Type:      rtype,
-		Domain:    domain,
-		Target:    target,
-		Enabled:   boolPtr(enabled),
-		CreatedAt: time.Now().UTC(),
-		UpdatedAt: time.Now().UTC(),
-	}
-
+func (e *Engine) AddWithTTL(rtype RuleType, domain string, target string, enabled bool, ttl *uint32) (*Rule, error) {
+	r := newRule(rtype, domain, target, enabled, ttl)
 	if err := r.compile(); err != nil {
 		return nil, err
 	}
@@ -111,7 +111,34 @@ func (e *Engine) Add(rtype RuleType, domain string, target string, enabled bool)
 	return clone(r), nil
 }
 
+func newRule(rtype RuleType, domain, target string, enabled bool, ttl *uint32) *Rule {
+	now := time.Now().UTC()
+	return &Rule{
+		Type: rtype, Domain: domain, Target: target, Enabled: boolPtr(enabled), TTL: cloneTTL(ttl),
+		CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+// TTLUpdate distinguishes an omitted override from an explicit null (inherit).
+type TTLUpdate struct {
+	Present bool
+	Value   *uint32
+}
+
+func (u *TTLUpdate) UnmarshalJSON(data []byte) error {
+	var value *uint32
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	u.Present, u.Value = true, value
+	return nil
+}
+
 func (e *Engine) Update(id string, rtype RuleType, domain string, target string, enabled *bool) (*Rule, error) {
+	return e.UpdateWithTTL(id, rtype, domain, target, enabled, TTLUpdate{})
+}
+
+func (e *Engine) UpdateWithTTL(id string, rtype RuleType, domain string, target string, enabled *bool, ttl TTLUpdate) (*Rule, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -131,6 +158,9 @@ func (e *Engine) Update(id string, rtype RuleType, domain string, target string,
 		}
 		if enabled != nil {
 			r.Enabled = boolPtr(*enabled)
+		}
+		if ttl.Present {
+			r.TTL = cloneTTL(ttl.Value)
 		}
 		r.UpdatedAt = time.Now().UTC()
 		if err := r.compile(); err != nil {
@@ -234,6 +264,11 @@ func (e *Engine) Reorder(ids []string) error {
 }
 
 func (e *Engine) Match(domain string) *MatchResult {
+	result := e.MatchValue(domain)
+	return &result
+}
+
+func (e *Engine) MatchValue(domain string) MatchResult {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
@@ -242,22 +277,28 @@ func (e *Engine) Match(domain string) *MatchResult {
 			continue
 		}
 		if r.match(domain) {
-			return &MatchResult{
+			return MatchResult{
 				Matched:    true,
 				RuleType:   r.Type,
 				Target:     r.Target,
+				TTL:        cloneTTL(r.TTL),
 				RuleID:     r.ID,
 				RuleDomain: r.Domain,
 			}
 		}
 	}
 
-	return &MatchResult{Matched: false}
+	return MatchResult{}
 }
 
 func (r *Rule) compile() error {
+	if r.TTL != nil && *r.TTL > math.MaxInt32 {
+		return fmt.Errorf("rule TTL must be an integer between 0 and 2147483647")
+	}
 	switch r.Type {
-	case TypeRemote, TypeDomestic, TypeBlock:
+	case TypeRemote, TypeDomestic, TypeBlock, TypeAllow:
+		r.Target = ""
+		r.TTL = nil
 	case TypeRedirect:
 		if net.ParseIP(r.Target) == nil {
 			return fmt.Errorf("redirect target must be an IP address")
@@ -266,11 +307,23 @@ func (r *Rule) compile() error {
 		return fmt.Errorf("unknown rule type: %s", r.Type)
 	}
 	r.Domain = strings.TrimSpace(r.Domain)
-	if !strings.HasPrefix(r.Domain,"regexp:") && !strings.HasPrefix(r.Domain,"keyword:") {
-		prefix := ""; domain := strings.TrimSuffix(r.Domain,".")
-		if strings.HasPrefix(domain,"*.") { prefix="*."; domain=domain[2:] } else if strings.HasPrefix(domain,".") { prefix="."; domain=domain[1:] }
-		ascii,err := idna.Lookup.ToASCII(domain); if err != nil { return fmt.Errorf("invalid international domain: %w",err) }
-		if _,ok := dns.IsDomainName(ascii); !ok || ascii == "" { return fmt.Errorf("invalid domain") }
+	if !strings.HasPrefix(r.Domain, "regexp:") && !strings.HasPrefix(r.Domain, "keyword:") {
+		prefix := ""
+		domain := strings.TrimSuffix(r.Domain, ".")
+		if strings.HasPrefix(domain, "*.") {
+			prefix = "*."
+			domain = domain[2:]
+		} else if strings.HasPrefix(domain, ".") {
+			prefix = "."
+			domain = domain[1:]
+		}
+		ascii, err := idna.Lookup.ToASCII(domain)
+		if err != nil {
+			return fmt.Errorf("invalid international domain: %w", err)
+		}
+		if _, ok := dns.IsDomainName(ascii); !ok || ascii == "" {
+			return fmt.Errorf("invalid domain")
+		}
 		r.Domain = prefix + strings.ToLower(ascii)
 	}
 	if r.Domain == "" {
@@ -284,6 +337,9 @@ func (r *Rule) compile() error {
 	switch {
 	case strings.HasPrefix(d, "regexp:"):
 		pattern := strings.TrimPrefix(d, "regexp:")
+		if pattern == "" {
+			return errEmptyMatch
+		}
 		re, err := regexp.Compile(pattern)
 		if err != nil {
 			return fmt.Errorf("invalid regex pattern: %s", pattern)
@@ -292,8 +348,12 @@ func (r *Rule) compile() error {
 		r.regex = re
 
 	case strings.HasPrefix(d, "keyword:"):
+		keyword := strings.TrimPrefix(d, "keyword:")
+		if keyword == "" {
+			return errEmptyMatch
+		}
 		r.matchMode = MatchKeyword
-		r.keyword = strings.ToLower(strings.TrimPrefix(d, "keyword:"))
+		r.keyword = strings.ToLower(keyword)
 
 	case strings.HasPrefix(d, "*."):
 		r.matchMode = MatchWildcard
@@ -312,7 +372,9 @@ func (r *Rule) compile() error {
 
 func (r *Rule) match(domain string) bool {
 	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
-	if ascii,err := idna.Lookup.ToASCII(domain); err == nil { domain = ascii }
+	if ascii, err := idna.Lookup.ToASCII(domain); err == nil {
+		domain = ascii
+	}
 	target := strings.ToLower(r.Domain)
 
 	switch r.matchMode {
@@ -357,11 +419,21 @@ func (e *Engine) LoadFromConfig(rules []struct {
 }
 
 var ErrDuplicate = errors.New("rule already exists")
+var errEmptyMatch = errors.New("正则或关键词规则必须填写匹配内容")
 
 func clone(r *Rule) *Rule {
 	cp := *r
+	cp.TTL = cloneTTL(r.TTL)
 	if r.Enabled != nil {
 		cp.Enabled = boolPtr(*r.Enabled)
 	}
 	return &cp
+}
+
+func cloneTTL(value *uint32) *uint32 {
+	if value == nil {
+		return nil
+	}
+	seconds := *value
+	return &seconds
 }

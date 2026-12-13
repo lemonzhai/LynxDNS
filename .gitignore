@@ -1,28 +1,37 @@
+# 构建产物和测试缓存
 dist/
 __pycache__/
 *.exe
 *.tmp
 *.run
-cookies.txt
+*.log
+*.pyc
+/lynxdns-core/bin/
+/lynxdns-core/lynxdns
+/lynxdns-core/internal/api/webdist/*
+!/lynxdns-core/internal/api/webdist/placeholder.txt
 node_modules/
 package-lock.json
+!/web/package-lock.json
+/web/playwright-report/
+/web/test-results/
+
+# 本地环境、待审稿和实验资料
+/本地资料/
+/.local/
+.env
+.env.*
+!.env.example
+cookies.txt
 lookup2.json
 lookup3.json
 *.docx
 docx_content.txt
-*.tmp
 test-*.json
 build-binaries.bat
 build-run.ps1
 LynxDNS_vs_mosdns_*.md
 LynxDNS_需求验证清单.md
-
-!/web/package-lock.json
-/lynxdns-core/internal/api/webdist/*
-!/lynxdns-core/internal/api/webdist/placeholder.txt
-/web/playwright-report/
-/web/test-results/
-# 忽略本机编辑器、实验资料和构建临时文件
 /.trae/
 /temp/
 /dns_test_tool/

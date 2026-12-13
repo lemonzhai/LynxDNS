@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lynxdns/lynxdns-core/internal/config"
+	"github.com/lynxdns/lynxdns-core/internal/resolver"
 )
 
 func TestIndependentSessionsAndConfigurationBoundary(t *testing.T) {
@@ -82,6 +83,9 @@ func TestIndependentSessionsAndConfigurationBoundary(t *testing.T) {
 	if r := send("PATCH", "/config", `{"dns":{"default":"remote"}}`, origin, observerCookie); r.Code != 403 {
 		t.Fatalf("observer write accepted: %d", r.Code)
 	}
+	if r := send("POST", "/dns/lookup", `{"domain":"admin.test","trace":true,"client_id":"diagnostic"}`, origin, observerCookie); r.Code != 403 {
+		t.Fatalf("observer simulated DNS client: %d", r.Code)
+	}
 	login := send("POST", "/login", rootLogin, origin, nil)
 	if login.Code != 200 {
 		t.Fatalf("login: %d %s", login.Code, login.Body.String())
@@ -114,8 +118,8 @@ func TestIndependentSessionsAndConfigurationBoundary(t *testing.T) {
 }
 func TestMetricsDistinguishZeroFromMissingAndMergeHistograms(t *testing.T) {
 	m := &Metrics{start: 120}
-	m.Record(time.Unix(150, 0), 2*time.Millisecond, true, false, true)
-	m.Record(time.Unix(155, 0), 10*time.Millisecond, false, true, false)
+	m.RecordQuery(time.Unix(150, 0), resolver.ResolutionSample{Elapsed: 2 * time.Millisecond, Cached: true}, true, "", "")
+	m.RecordQuery(time.Unix(155, 0), resolver.ResolutionSample{Elapsed: 10 * time.Millisecond, Timeout: true}, false, "", "")
 	points := m.points(time.Unix(180, 0), 3600)
 	last := points[len(points)-1]
 	if last.Time != 150000 || last.QueryRate != 2.0/30 || *last.P95 != 16 || *last.TimeoutRate != 50 || *last.CacheRate != 50 {
@@ -130,13 +134,27 @@ func TestMetricsDistinguishZeroFromMissingAndMergeHistograms(t *testing.T) {
 }
 func TestTailLogAppliesCutoff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "log")
-	if err := os.WriteFile(path, []byte("[2025-08-13 12:00:00] INFO earlier\ninvalid\n[2025-08-13 12:00:02] WARN later\n"), 0600); err != nil {
+	cutoff := time.Date(2025, 8, 13, 12, 0, 1, 0, time.Local)
+	current := cutoff.UTC().Add(250 * time.Millisecond)
+	legacy := cutoff.Add(time.Second)
+	content := "[2025-08-13 12:00:00] INFO earlier legacy entry\n" +
+		"[" + cutoff.UTC().Add(-time.Millisecond).Format(time.RFC3339Nano) + "] INFO earlier current entry\n" +
+		"invalid\n" +
+		"[" + current.Format(time.RFC3339Nano) + "] INFO LynxDNS started successfully\n" +
+		"[" + current.Format(time.RFC3339Nano) + "] INFO 默认  query.fixture.example → 192.0.2.42  2ms\n" +
+		"[" + legacy.Format("2006-01-02 15:04:05") + "] WARN later legacy entry\n"
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cutoff := time.Date(2025, 8, 13, 12, 0, 1, 0, time.Local)
 	rows, err := tailLog(path, cutoff)
-	if err != nil || len(rows) != 1 || rows[0].Message != "later" {
+	if err != nil || len(rows) != 2 {
 		t.Fatalf("%v %v", rows, err)
+	}
+	if !rows[0].Timestamp.Equal(current) || rows[0].Level != "INFO" || rows[0].Message != "LynxDNS started successfully" {
+		t.Errorf("current log row: %+v", rows[0])
+	}
+	if !rows[1].Timestamp.Equal(legacy) || rows[1].Level != "WARN" || rows[1].Message != "later legacy entry" {
+		t.Errorf("legacy log row: %+v", rows[1])
 	}
 	if _, err = json.Marshal(rows); err != nil {
 		t.Fatal(err)

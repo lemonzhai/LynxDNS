@@ -142,9 +142,22 @@ func (b *Breaker) RecordFailure() {
 
 // trip 执行熔断迁移（调用方需持有 b.mu）。
 func (b *Breaker) trip() {
+	atomic.StoreInt64(&b.openedAt, time.Now().UnixNano())
 	atomic.StoreInt32(&b.state, StateOpen)
 	atomic.AddInt64(&b.trips, 1)
-	atomic.StoreInt64(&b.openedAt, time.Now().UnixNano())
+}
+
+// Readiness observes a breaker without reserving its single recovery probe.
+func (b *Breaker) Readiness(now time.Time) (ready, probe bool, failures int64) {
+	switch atomic.LoadInt32(&b.state) {
+	case StateClosed:
+		return true, false, atomic.LoadInt64(&b.consecutiveFails)
+	case StateOpen:
+		ready := now.UnixNano()-atomic.LoadInt64(&b.openedAt) >= int64(cooldown)
+		return ready, ready, atomic.LoadInt64(&b.consecutiveFails)
+	default:
+		return false, false, atomic.LoadInt64(&b.consecutiveFails)
+	}
 }
 
 // Snapshot 返回熔断器当前快照。

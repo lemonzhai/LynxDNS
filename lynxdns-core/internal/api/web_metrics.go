@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/lynxdns/lynxdns-core/internal/resolver"
 )
 
 const bucketSeconds = 5
@@ -12,50 +14,70 @@ const windowSeconds = 3600
 var latencyBounds = [...]float64{0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384}
 
 type bucket struct {
-	start                            int64
-	queries, success, timeouts, hits uint64
-	total                            float64
-	histogram                        [len(latencyBounds) + 1]uint64
+	start int64
+	metricCounts
+}
+
+type metricCounts struct {
+	Queries   uint64                         `json:"queries"`
+	Successes uint64                         `json:"successes"`
+	Timeouts  uint64                         `json:"timeouts"`
+	Hits      uint64                         `json:"hits"`
+	TotalMS   float64                        `json:"total_ms"`
+	Histogram [len(latencyBounds) + 1]uint64 `json:"histogram"`
 }
 type Metrics struct {
-	mu      sync.Mutex
-	start   int64
-	buckets [windowSeconds / bucketSeconds]bucket
+	mu        sync.Mutex
+	start     int64
+	clearedAt time.Time
+	buckets   [windowSeconds / bucketSeconds]bucket
+	overview  *OverviewArchive
 }
 type metricPoint struct {
-	Time        int64    `json:"time"`
-	QueryRate   float64  `json:"qps"`
-	SuccessRate *float64 `json:"success_pct"`
-	TimeoutRate *float64 `json:"timeout_pct"`
-	CacheRate   *float64 `json:"cache_pct"`
-	Avg         *float64 `json:"avg_ms"`
-	P95         *float64 `json:"p95_ms"`
+	Time        int64        `json:"time"`
+	Queries     uint64       `json:"queries"`
+	QueryRate   float64      `json:"qps"`
+	SuccessRate *float64     `json:"success_pct"`
+	TimeoutRate *float64     `json:"timeout_pct"`
+	CacheRate   *float64     `json:"cache_pct"`
+	Avg         *float64     `json:"avg_ms"`
+	P95         *float64     `json:"p95_ms"`
+	Blocks      *blockCounts `json:"blocks,omitempty"`
 }
 
 func NewMetrics() *Metrics { return &Metrics{start: time.Now().Unix()} }
-func (m *Metrics) Record(at time.Time, latency time.Duration, success, timeout, hit bool) {
-	t := at.Unix() / bucketSeconds * bucketSeconds
+func (m *Metrics) RecordQuery(at time.Time, sample resolver.ResolutionSample, success bool, domain, client string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b := &m.buckets[(t/bucketSeconds)%int64(len(m.buckets))]
-	if b.start > t {
+	if at.Before(m.clearedAt) {
 		return
 	}
-	if b.start != t {
-		*b = bucket{start: t}
+	t := at.Unix() / bucketSeconds * bucketSeconds
+	b := &m.buckets[(t/bucketSeconds)%int64(len(m.buckets))]
+	if b.start <= t {
+		if b.start != t {
+			*b = bucket{start: t}
+		}
+		b.record(sample.Elapsed, success, sample.Timeout, sample.Cached)
 	}
-	b.queries++
+	if m.overview != nil {
+		m.overview.record(at, sample, success, domain, client)
+	}
+}
+
+func (b *metricCounts) record(latency time.Duration, success, timeout, hit bool) {
+	b.Queries++
 	if success {
-		b.success++
+		b.Successes++
 	}
 	if timeout {
-		b.timeouts++
+		b.Timeouts++
 	}
 	if hit {
-		b.hits++
+		b.Hits++
 	}
 	ms := float64(latency) / float64(time.Millisecond)
-	b.total += ms
+	b.TotalMS += ms
 	idx := len(latencyBounds)
 	for i, bound := range latencyBounds {
 		if ms <= bound {
@@ -63,7 +85,42 @@ func (m *Metrics) Record(at time.Time, latency time.Duration, success, timeout, 
 			break
 		}
 	}
-	b.histogram[idx]++
+	b.Histogram[idx]++
+}
+
+func (b *metricCounts) merge(other metricCounts) {
+	b.Queries += other.Queries
+	b.Successes += other.Successes
+	b.Timeouts += other.Timeouts
+	b.Hits += other.Hits
+	b.TotalMS += other.TotalMS
+	for i, count := range other.Histogram {
+		b.Histogram[i] += count
+	}
+}
+
+func (b metricCounts) point(at int64, seconds int64) *metricPoint {
+	p := &metricPoint{Time: at * 1000, Queries: b.Queries, QueryRate: float64(b.Queries) / float64(seconds)}
+	if b.Queries == 0 {
+		return p
+	}
+	n := float64(b.Queries)
+	success := float64(b.Successes) * 100 / n
+	timeout := float64(b.Timeouts) * 100 / n
+	hits := float64(b.Hits) * 100 / n
+	avg := b.TotalMS / n
+	p.SuccessRate, p.TimeoutRate, p.CacheRate, p.Avg = &success, &timeout, &hits, &avg
+	target := b.Queries - b.Queries/20
+	for i, count := range b.Histogram {
+		if count >= target {
+			if i < len(latencyBounds) {
+				p.P95 = &latencyBounds[i]
+			}
+			break
+		}
+		target -= count
+	}
+	return p
 }
 func (m *Metrics) points(now time.Time, span int) []*metricPoint {
 	stride := int64(bucketSeconds)
@@ -80,58 +137,33 @@ func (m *Metrics) points(now time.Time, span int) []*metricPoint {
 		if t < m.start || t < now.Unix()-windowSeconds {
 			continue
 		}
-		p := &metricPoint{Time: t * 1000}
-		var agg bucket
+		var agg metricCounts
 		for j := t; j < t+stride; j += bucketSeconds {
 			b := &m.buckets[(j/bucketSeconds)%int64(len(m.buckets))]
 			if b.start != j {
 				continue
 			}
-			agg.queries += b.queries
-			agg.success += b.success
-			agg.timeouts += b.timeouts
-			agg.hits += b.hits
-			agg.total += b.total
-			for k, n := range b.histogram {
-				agg.histogram[k] += n
-			}
+			agg.merge(b.metricCounts)
 		}
-		p.QueryRate = float64(agg.queries) / float64(stride)
-		if agg.queries > 0 {
-			n := float64(agg.queries)
-			succ := float64(agg.success) * 100 / n
-			timeout := float64(agg.timeouts) * 100 / n
-			hit := float64(agg.hits) * 100 / n
-			avg := agg.total / n
-			p.SuccessRate = &succ
-			p.TimeoutRate = &timeout
-			p.CacheRate = &hit
-			p.Avg = &avg
-			target := (agg.queries*95 + 99) / 100
-			for i, count := range agg.histogram {
-				if count >= target {
-					if i < len(latencyBounds) {
-						val := latencyBounds[i]
-						p.P95 = &val
-					}
-					break
-				}
-				target -= count
-			}
-		}
-		points[i] = p
+		points[i] = agg.point(t, stride)
 	}
 	return points
 }
-func (w *WebServer) getMetrics(out http.ResponseWriter, r *http.Request) {
-	span := 900
-	switch r.URL.Query().Get("range") {
+func queryRange(value string) int {
+	switch value {
 	case "5m":
-		span = 300
+		return 300
 	case "1h":
-		span = 3600
+		return 3600
 	case "", "15m":
-	default:
+		return 900
+	}
+	return 0
+}
+
+func (w *WebServer) getMetrics(out http.ResponseWriter, r *http.Request) {
+	span := queryRange(r.URL.Query().Get("range"))
+	if span == 0 {
 		writeError(out, 400, "无效的时间范围")
 		return
 	}

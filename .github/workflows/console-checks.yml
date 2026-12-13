@@ -37,6 +37,7 @@ jobs:
       - name: Validate release packaging
         run: |
           sh -n scripts/openwrt-installer.sh
+          sh scripts/test-installer-health.sh
           cd /tmp/lynxdns-release
           sha256sum -c SHA256SUMS
           sh lynxdns_x86_64.run --help

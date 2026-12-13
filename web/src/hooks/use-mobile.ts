@@ -1,19 +1,14 @@
-import * as React from "react"
+import { useSyncExternalStore } from "react"
 
-const MOBILE_BREAKPOINT = 768
+// Keep this query in sync with the phone variant in style.css.
+const phoneQuery = "(width < 48rem), (orientation: landscape) and (max-height: 30rem) and (hover: none) and (pointer: coarse)"
+
+function subscribe(listener: () => void) {
+  const media = window.matchMedia(phoneQuery)
+  media.addEventListener("change", listener)
+  return () => media.removeEventListener("change", listener)
+}
 
 export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)
-
-  React.useEffect(() => {
-    const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`)
-    const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    }
-    mql.addEventListener("change", onChange)
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT)
-    return () => mql.removeEventListener("change", onChange)
-  }, [])
-
-  return !!isMobile
+  return useSyncExternalStore(subscribe, () => window.matchMedia(phoneQuery).matches)
 }

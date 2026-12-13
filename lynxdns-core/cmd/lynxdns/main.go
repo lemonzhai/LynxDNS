@@ -23,6 +23,7 @@ import (
 	xcache "github.com/lynxdns/lynxdns-core/internal/cache"
 	xclient "github.com/lynxdns/lynxdns-core/internal/client"
 	"github.com/lynxdns/lynxdns-core/internal/config"
+	"github.com/lynxdns/lynxdns-core/internal/filters"
 	"github.com/lynxdns/lynxdns-core/internal/geodata"
 	xlog "github.com/lynxdns/lynxdns-core/internal/log"
 	"github.com/lynxdns/lynxdns-core/internal/programupdate"
@@ -34,7 +35,7 @@ import (
 )
 
 var (
-	version     = "1.0.4"
+	version     = "1.0.45"
 	buildTime   = ""
 	goVersion   = ""
 	buildOS     = ""
@@ -90,12 +91,21 @@ func main() {
 	observerPassword := flag.Bool("console-set-observer-password", false, "set the optional read-only console password using stdin")
 	checkHealth := flag.Bool("check-health", false, "verify the running build, console and DNS listeners")
 	checkConfig := flag.Bool("check-config", false, "validate configuration without writing")
-	platformSettings := flag.String("platform-settings", "", "read or edit offline platform settings (get/set/fill-dns)")
+	adguardImport := flag.String("import-adguard", "", "preview migration from an AdGuardHome.yaml file")
+	adguardDestination := flag.String("adguard-import-to", "", "write an imported profile in a new directory")
+	adguardListeners := flag.Bool("adguard-import-listeners", false, "restore compatible source DNS listeners and TLS settings in the imported profile")
+	platformSettings := flag.String("platform-settings", "", "read or edit offline platform settings (get/set/fill-dns/dnsmasq-target)")
 	updateRun := flag.String("update-run", "", "internal platform update worker")
 	updateRecover := flag.Bool("update-recover", false, "recover interrupted upgrade before starting the service")
 	updateRollback := flag.Bool("update-rollback", false, "schedule a local rollback")
 	updateStatus := flag.Bool("update-status", false, "show last platform update job")
 	flag.Parse()
+	if *adguardImport != "" || *adguardDestination != "" || *adguardListeners {
+		if err := importAdGuardProfile(*adguardImport, *adguardDestination, *adguardListeners); err != nil {
+			cliFail(err)
+		}
+		return
+	}
 	executable, _ := os.Executable()
 	updates := programupdate.Service{Dir: filepath.Join(filepath.Dir(*configPath), "updates"), Config: *configPath, Executable: executable, Current: version}
 	if *updateRun != "" {
@@ -196,6 +206,7 @@ func main() {
 	}
 
 	dnsClient := xclient.New(time.Duration(cfg.Advanced.IdleTimeout) * time.Second)
+	defer dnsClient.Close()
 
 	dnsCache := xcache.New(cfg.Advanced.Cache.Size, cfg.Advanced.Cache.Lazy)
 
@@ -206,6 +217,12 @@ func main() {
 	}
 
 	geoMgr := geodata.NewManager(cfg.Geo.DataDir)
+	listOptions := filters.StoreOptions{MaxActiveRules: cfg.Geo.FilterRuleLimit, LegacyIndex: cfg.Geo.FilterLegacyIndex}
+	if lists, err := filters.OpenWithOptions(filepath.Join(filepath.Dir(*configPath), "filter-lists"), listOptions); err == nil {
+		geoMgr.SetFilterLists(lists)
+	} else {
+		xlog.Warn("could not open DNS filter lists: %v", err)
+	}
 	if err := geoMgr.LoadAll(); err != nil {
 		xlog.Warn("failed to load geo data: %v", err)
 	}
@@ -221,8 +238,17 @@ func main() {
 		cfg.Geo.AdFilterURL,
 		cfg.Geo.AdFilterBackupURL,
 	)
+	geoUpdater.ConfigureFilters(cfg.Geo.FilterUpdateHours(), cfg.BuiltinAdFilterEnabled())
 
 	res := resolver.New(cfg, dnsClient, dnsCache, ruleEngine, geoMgr)
+	if err := res.LoadRegistry(cfgMgr.StateDir()); err != nil {
+		xlog.Warn("using offline services: %v", err)
+	}
+	hostsCtx, stopHosts := context.WithCancel(context.Background())
+	defer stopHosts()
+	go res.WatchHosts(hostsCtx)
+	stopHistory := res.StartQueryHistory(filepath.Join(filepath.Dir(*configPath), "query-history.json"))
+	defer stopHistory()
 
 	cfgMgr.OnChange(func(newCfg *config.FullConfig) {
 		xlog.SetLevel(xlog.ParseLevel(newCfg.Log.Level))
@@ -238,17 +264,28 @@ func main() {
 			newCfg.Geo.AdFilterURL,
 			newCfg.Geo.AdFilterBackupURL,
 		)
+		geoUpdater.ConfigureFilters(newCfg.Geo.FilterUpdateHours(), newCfg.BuiltinAdFilterEnabled())
 	})
 
 	metrics := api.NewMetrics()
-	dnsSrv := xserver.New(cfg.Server.ListenAddr, cfg.Server.ListenPort, func(msg *dns.Msg, proto string, clientAddr net.Addr) *dns.Msg {
+	closeOverview, err := metrics.StartOverview(filepath.Join(filepath.Dir(*configPath), "statistics"), func(err error) {
+		xlog.Warn("could not save overview statistics: %v", err)
+	})
+	if err != nil {
+		xlog.Warn("could not open overview statistics: %v", err)
+	}
+	defer closeOverview()
+	dnsSrv := xserver.NewContext(cfg.Server.ListenAddr, cfg.Server.ListenPort, func(ctx context.Context, msg *dns.Msg, proto string, clientAddr net.Addr) *dns.Msg {
 		var sample resolver.ResolutionSample
-		result := res.ResolveMeasured(msg, clientAddr.String(), &sample)
+		peer := clientAddr.String()
+		result := res.ResolveMeasuredContext(ctx, msg, peer, &sample)
 		if sample.Recorded {
-			metrics.Record(time.Now(), sample.Elapsed, result != nil && (result.Rcode == dns.RcodeSuccess || result.Rcode == dns.RcodeNameError), sample.Timeout, sample.Cached)
+			domain, peer := res.QueryObservationIdentity(msg.Question[0].Name, peer)
+			metrics.RecordQuery(time.Now(), sample, result != nil && (result.Rcode == dns.RcodeSuccess || result.Rcode == dns.RcodeNameError), domain, peer)
 		}
 		return result
 	})
+	dnsSrv.ConfigureEncrypted(cfg.Server.Encrypted)
 
 	if cfg.Server.Enabled {
 		if err := dnsSrv.Start(); err != nil {
@@ -333,6 +370,7 @@ func main() {
 		res.UpdateConfig(cfg)
 
 		dnsSrv.Configure(cfg.Server.ListenAddr, cfg.Server.ListenPort)
+		dnsSrv.ConfigureEncrypted(cfg.Server.Encrypted)
 		if cfg.Server.Enabled {
 			if err := dnsSrv.Start(); err != nil {
 				xlog.Error("DNS restart failed: %v", err)
@@ -348,6 +386,8 @@ func main() {
 			cfg.Geo.AdFilterURL,
 			cfg.Geo.AdFilterBackupURL,
 		)
+		geoUpdater.ConfigureFilters(cfg.Geo.FilterUpdateHours(), cfg.BuiltinAdFilterEnabled())
+		geoUpdater.Start()
 		if err := apiSrv.Start(cfg.API.Addr, cfg.API.Port); err != nil {
 			xlog.Error("API restart failed: %v", err)
 			return
@@ -381,6 +421,7 @@ func main() {
 	apiSrv.Stop(ctx)
 
 	xlog.Info("LynxDNS stopped")
+	stopHistory()
 	xlog.Close()
 }
 
@@ -400,6 +441,12 @@ func offlineSettings(mode, path string, input io.Reader) error {
 		c.API.Secret = ""
 		return json.NewEncoder(os.Stdout).Encode(map[string]any{"server": c.Server, "api": c.API, "web": c.Web,
 			"console_password_state": api.ConsolePasswordState(filepath.Join(filepath.Dir(path), "console"))})
+	case "dnsmasq-target":
+		target, err := dnsmasqTarget(c)
+		if err == nil {
+			_, err = fmt.Fprintln(os.Stdout, target)
+		}
+		return err
 	case "set":
 		var patch struct {
 			Server *config.ServerConfig `json:"server"`
@@ -442,6 +489,6 @@ func offlineSettings(mode, path string, input io.Reader) error {
 		}
 		return m.Update(groups)
 	default:
-		return fmt.Errorf("platform-settings must be get, set or fill-dns")
+		return fmt.Errorf("platform-settings must be get, set, fill-dns or dnsmasq-target")
 	}
 }

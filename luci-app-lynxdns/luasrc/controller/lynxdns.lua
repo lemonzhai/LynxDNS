@@ -1,6 +1,6 @@
 local json = require "luci.jsonc"
 
-local PANEL_VERSION = "1.0.4"
+local PANEL_VERSION = "1.0.45"
 
 module("luci.controller.lynxdns", package.seeall)
 
@@ -644,7 +644,7 @@ function api_log_clear()
 	end
 end
 
-local function platform_exec(flag, arg, input)
+local function run_platform_command(path, args, input)
  local nx = require "nixio"
  local reader, writer = nx.pipe()
  local stdin_reader, stdin_writer = nx.pipe()
@@ -654,9 +654,7 @@ local function platform_exec(flag, arg, input)
   reader:close(); stdin_writer:close()
   nx.dup(writer, nx.stdout); nx.dup(writer, nx.stderr); nx.dup(stdin_reader, nx.stdin)
   writer:close(); stdin_reader:close()
-  local path = "/etc/lynxdns/lynxdns"
-  if arg then nx.exec(path, "-config", "/etc/lynxdns/config.yaml", flag, arg)
-  else nx.exec(path, "-config", "/etc/lynxdns/config.yaml", flag) end
+  nx.exec(path, unpack(args))
   os.exit(127)
  end
  writer:close(); stdin_reader:close()
@@ -677,6 +675,10 @@ local function platform_exec(flag, arg, input)
  local output = table.concat(chunks)
  if status ~= "exited" or code ~= 0 or total > 65536 then return nil, output ~= "" and output or "LynxDNS 命令执行失败" end
  return output
+end
+
+local function platform_exec(flag, arg, input)
+ return run_platform_command("/etc/lynxdns/lynxdns", {"-config", "/etc/lynxdns/config.yaml", flag, arg}, input)
 end
 
 local console_socket = "/var/run/lynxdns-console/console.sock"
@@ -733,6 +735,32 @@ local function console_upstream(path, method, cookie, body, gzip, secure)
  return table.concat(chunks)
 end
 
+-- LuCI's default raw-body buffer is limited to 100 KiB. The raw file
+-- callback receives application/json in chunks on both Lua and ucode LuCI.
+local function read_migration_body(http, length, limit)
+ local chunks, size = {}, 0
+ http.setfilehandler(function(_, chunk)
+  if chunk then
+   size = size + #chunk
+   if size > limit or (length and size > length) then
+    chunks = nil
+   elseif chunks then
+    chunks[#chunks+1] = chunk
+   end
+  end
+  return true
+ end)
+ local cached = http.content()
+ -- A request parsed by earlier middleware may already have a small buffer.
+ if size == 0 and type(cached) == "string" then
+  size = #cached
+  chunks = {cached}
+ end
+ if size > limit then return nil, 413 end
+ if not chunks or (length and size ~= length) then return nil, 400 end
+ return table.concat(chunks)
+end
+
 function console_proxy(...)
  local http = require "luci.http"
  local dispatcher = require "luci.dispatcher"
@@ -753,6 +781,7 @@ function console_proxy(...)
  local api = args[1] == "web" and args[2] == "api" and args[3] == "v1" and #args >= 4
  local asset = args[1] == "assets" and #args == 2
  local path = (api or asset) and "/" .. table.concat(args,"/") or "/"
+ local migration = method == "POST" and path == "/web/api/v1/migration/adguard/preview"
  -- The private authorization path is reachable only through guarded_api.
  if api and args[4] == "setup-grant" then deny(404,"页面不存在"); return end
  local mutating = method ~= "GET"
@@ -768,11 +797,22 @@ function console_proxy(...)
  end
  local body
  if mutating then
-  local length = tonumber(http.getenv("CONTENT_LENGTH")) or 0
-  if length > 102400 then deny(413,"请求内容过大"); return end
+  local declared = http.getenv("CONTENT_LENGTH")
+  local length = tonumber(declared)
+  if migration and declared and not tostring(declared):match("^%d+$") then deny(400,"无效的请求长度"); return end
+  -- The migration preview wraps the YAML in JSON twice on the LuCI bridge.
+  local max_body = migration and (8 * 1024 * 1024 + 8192) or 102400
+  if length and length > max_body then deny(413,"请求内容过大"); return end
   if (http.getenv("CONTENT_TYPE") or ""):lower():match("^%s*([^;%s]+)") ~= "application/json" then deny(415,"请求必须使用 JSON"); return end
-  local raw = http.content()
-  local request = type(raw) == "string" and #raw == length and json.parse(raw)
+  local raw, read_error
+  if migration then
+   raw, read_error = read_migration_body(http, length, max_body)
+   if read_error then deny(read_error,read_error == 413 and "请求内容过大" or "请求长度不匹配"); return end
+  else
+   raw = http.content()
+   if type(raw) ~= "string" or #raw ~= (length or 0) then raw = nil end
+  end
+  local request = type(raw) == "string" and json.parse(raw)
   if type(request) ~= "table" or request.token ~= token then deny(403,"请求校验失败，请重新打开控制台"); return end
   body = request.payload
   if body ~= nil and (type(body) ~= "string" or not body:match("^%s*[{%[]") or body:find("[%z\1-\8\11\12\14-\31\127]")) then
@@ -833,6 +873,13 @@ function api_platform()
    dns_ready=core and core.data and core.data.dns_ready or false,
    web_ready=core and core.data and core.data.web_ready or false,
    web_listen_ip=core and core.data and core.data.web_listen_ip or ""}
+  local fs = require "nixio.fs"
+  local access_run = "/var/run/lynxdns-dns-access/"
+  status.dns_access = {
+   mode=uci:get("lynxdns", "main", "dns_access") or "off",
+   active=(fs.readfile(access_run .. "active") or "off"):match("^%S+"),
+   error=fs.readfile(access_run .. "error")
+  }
   if core and core.data and core.data.web_bridge_ready then status.web_bridge_ready = true end
   if http.formvalue("status_only") ~= "1" then
    local output, err = platform_exec("-platform-settings", "get")
@@ -862,7 +909,13 @@ function api_platform()
  local job = update and json.parse(update) or nil
  local phases = {queued=true,downloading=true,validating=true,backing_up=true,switching=true,checking=true,restoring=true}
  if job and phases[job.phase] then fail(409,"内核正在更新，请等任务完成"); return end
- if req.action == "save" then
+ if req.action == "dns_access" then
+  if req.mode ~= "off" and req.mode ~= "dnsmasq" and req.mode ~= "redirect" then
+   fail(400,"无效的 DNS 接入方式"); return
+  end
+  local output, err = run_platform_command("/bin/sh", {"/usr/libexec/lynxdns-dns-access", "set", req.mode})
+  if not output then fail(409,err); return end
+ elseif req.action == "save" then
   if running then fail(409,"请先停止 LynxDNS 再保存监听设置"); return end
   if type(req.settings) ~= "table" then fail(400,"无效的监听设置"); return end
   local web_port = req.settings.web_port

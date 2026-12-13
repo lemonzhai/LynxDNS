@@ -21,7 +21,7 @@ func TestDownloadFailoverAndLoad(t *testing.T) {
 	if err := u.UpdateAdFilter(); err != nil {
 		t.Fatal(err)
 	}
-	if !m.MatchAdFilter("a.ads.test") {
+	if m.MatchedAdFilter("a.ads.test") != "||ads.test^" {
 		t.Fatal("downloaded data not active")
 	}
 	if p := m.GetProgress("ad_filter"); p == nil || p.Status != "completed" || p.SourceIndex != 2 {

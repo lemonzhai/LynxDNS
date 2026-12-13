@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import tarfile
 import time
 from pathlib import Path
@@ -12,7 +13,10 @@ p = argparse.ArgumentParser()
 p.add_argument('--binary', action='append', required=True, metavar='ARCH=PATH')
 p.add_argument('--output', type=Path, required=True)
 p.add_argument('--installer', type=Path, default=ROOT/'scripts/openwrt-installer.sh')
+p.add_argument('--panel-version', help='Set the packaged LuCI panel version')
 args = p.parse_args()
+if args.panel_version is not None and not re.fullmatch(r'(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})', args.panel_version):
+    p.error('Panel version must be a stable x.y.z version')
 files = {}
 for value in args.binary:
     arch, source = value.split('=', 1)
@@ -26,6 +30,15 @@ for sub in ['root','htdocs','luasrc']:
             name = 'luci-app-lynxdns/'+file.relative_to(ROOT/'luci-app-lynxdns').as_posix()
             mode = 0o755 if '/etc/init.d/' in name or '/etc/uci-defaults/' in name else 0o644
             files[name] = (file.read_bytes().replace(b'\r\n',b'\n'), mode)
+if args.panel_version is not None:
+    controller = 'luci-app-lynxdns/luasrc/controller/lynxdns.lua'
+    data, mode = files[controller]
+    data, replacements = re.subn(rb'^local PANEL_VERSION = "[^"\n]+"$',
+                                 f'local PANEL_VERSION = "{args.panel_version}"'.encode('ascii'),
+                                 data, flags=re.MULTILINE)
+    if replacements != 1:
+        p.error('Could not locate a unique LuCI panel version')
+    files[controller] = (data, mode)
 # LuCI's global resource version does not change when only this app is upgraded.
 # A content-derived module path prevents browsers from reusing the old view code.
 view_prefix = 'luci-app-lynxdns/htdocs/luci-static/resources/view/lynxdns/'

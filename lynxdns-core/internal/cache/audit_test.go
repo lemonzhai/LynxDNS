@@ -12,7 +12,8 @@ import (
 func TestAuditTTLCountsDown(t *testing.T) {
 	c := New(2, false)
 	c.Set("example.test", dns.TypeA, answer(), "")
-	e := c.entries[key("example.test", dns.TypeA)].Value.(*CacheEntry)
+	k := NewKey("example.test", "", dns.TypeA, 0)
+	e := c.state.Load().shard(k).entries[k].Value.(*CacheEntry)
 	e.CreatedAt = time.Now().Add(-30 * time.Second)
 	e.ExpireAt = time.Now().Add(30 * time.Second)
 	m, _ := c.Get("example.test", dns.TypeA)

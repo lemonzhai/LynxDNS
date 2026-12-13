@@ -12,7 +12,6 @@ function apiCall(method, path, data) {
 function apiGet(p) { return apiCall('GET', p, null); }
 function apiPost(p, d) { return apiCall('POST', p, d); }
 function apiPut(p, d) { return apiCall('PUT', p, d); }
-function apiDelete(p) { return apiCall('DELETE', p, null); }
 
 function showToast(msg) { app.toast(msg); }
 

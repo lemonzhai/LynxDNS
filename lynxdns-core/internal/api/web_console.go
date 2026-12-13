@@ -459,7 +459,11 @@ func (w *WebServer) handler(c config.WebConfig, luciBridge bool) http.Handler {
 				writeError(out, 403, "请求来源不受信任")
 				return
 			}
-			r.Body = http.MaxBytesReader(out, r.Body, 1<<20)
+			bodyLimit := int64(1 << 20)
+			if r.Method == http.MethodPost && r.URL.Path == "/web/api/v1/migration/adguard/preview" {
+				bodyLimit = maxAdGuardPreviewJSONBytes
+			}
+			r.Body = http.MaxBytesReader(out, r.Body, bodyLimit)
 			next.ServeHTTP(out, r)
 		})
 	})
@@ -501,26 +505,57 @@ func (w *WebServer) handler(c config.WebConfig, luciBridge bool) http.Handler {
 			r.Get("/version", p.handleVersion)
 			r.Get("/status", p.handleStatus)
 			r.Get("/dns/stats", p.handleDNSStats)
+			r.Delete("/dns/cache", p.handleClearCache)
 			r.Get("/metrics", w.getMetrics)
+			r.Get("/overview", w.getOverview)
+			r.Patch("/overview/retention", w.setOverviewRetention)
+			r.Delete("/overview/statistics", w.clearOverviewStatistics)
 			r.Get("/config", func(out http.ResponseWriter, r *http.Request) {
 				c := p.cfg.Get()
-				writeOK(out, map[string]any{"dns": c.DNS, "advanced": c.Advanced, "geo": c.Geo, "routing": c.Routing, "log": c.Log})
+				activeDataDir := c.Geo.DataDir
+				if p.geoMgr != nil {
+					activeDataDir = p.geoMgr.DataDir()
+				}
+				geo := struct {
+					config.GeoConfig
+					ActiveDataDir string `json:"active_data_dir"`
+					StorageRoot   string `json:"storage_root"`
+				}{c.Geo, activeDataDir, p.cfg.StateDir()}
+				encrypted := c.Server.Encrypted
+				writeOK(out, map[string]any{"dns": c.DNS, "advanced": c.Advanced, "geo": geo, "routing": c.Routing, "log": c.Log,
+					"encrypted_dns": map[string]string{"dot": encrypted.DoT, "doh": encrypted.DoH, "doq": encrypted.DoQ, "doh3": encrypted.DoH3, "client_id_host": encrypted.ClientIDHost}})
 			})
 			r.Patch("/config", w.patchConfig)
+			r.Get("/protection/services", func(out http.ResponseWriter, _ *http.Request) { writeOK(out, p.resolver.Services()) })
+			r.Post("/protection/services/sync", w.syncServices)
+			r.Get("/protection/status", w.protectionStatus)
+			r.Post("/protection/apple-profile", w.appleProfile)
+			r.Post("/migration/adguard/preview", w.previewAdGuard)
 			r.Get("/routing/options", w.routingOptions)
 			r.Post("/dns/lookup", p.handleLookup)
+			r.Post("/dns/test-upstream", testUpstream)
 			r.Get("/rules", p.handleGetRules)
 			r.Post("/rules", p.handleAddRule)
+			r.Get("/rules/export", p.handleExportRules)
+			r.Post("/rules/import", p.handleImportRules)
 			r.Put("/rules/{id}", p.handleUpdateRule)
 			r.Delete("/rules/{id}", p.handleDeleteRule)
 			r.Post("/rules/order", p.handleReorderRules)
 			r.Get("/geo/status", p.handleGeoStatus)
 			r.Post("/geo/update", p.handleGeoUpdate)
 			r.Get("/geo/sources", p.handleGeoSources)
+			w.routesFilterLists(r)
+			r.Get("/geo/filter-rules", w.getCustomFilterRules)
+			r.Put("/geo/filter-rules", w.saveCustomFilterRules)
+			r.Get("/geo/filter-rules/test", w.testCustomFilterRules)
+			r.Post("/geo/filter-rules/test", w.testCustomFilterRules)
 			r.Get("/geo/progress", p.handleGeoProgress)
 			r.Get("/geo/history", p.handleGeoHistory)
 			r.Get("/queries/recent", p.handleRecentQueries)
 			r.Get("/queries/history", p.handleQueryHistory)
+			r.Get("/queries/history/status", p.handleQueryArchiveStatus)
+			r.Delete("/queries/history", p.clearQueryHistory)
+			r.Get("/queries/summary", p.handleQuerySummary)
 			r.Get("/logs", w.getLogs)
 			r.Delete("/logs", w.clearLogs)
 			w.updateRoutes(r)
@@ -675,11 +710,10 @@ func (w *WebServer) routingOptions(out http.ResponseWriter, _ *http.Request) {
 		mode = cfg.Advanced.LeakProtection.Mode
 	}
 	writeOK(out, map[string]any{
-		"geosite_loaded":    loaded,
-		"categories":        categories,
-		"defaults":          config.DefaultConfig().Routing.Geosite,
-		"ad_filter_enabled": cfg.Advanced.AdFilter.Enabled,
-		"protection_mode":   mode,
+		"geosite_loaded":  loaded,
+		"categories":      categories,
+		"defaults":        config.DefaultConfig().Routing.Geosite,
+		"protection_mode": mode,
 	})
 }
 
@@ -701,11 +735,22 @@ func (w *WebServer) patchConfig(out http.ResponseWriter, r *http.Request) {
 			writeError(out, 400, "无效的配置段")
 			return
 		}
-		for field := range fields {
-			if (key == "geo" && field == "data_dir") || (key == "log" && field == "file") {
-				writeError(out, 400, "路径需由本机管理")
+		if _, changesLogPath := fields["file"]; key == "log" && changesLogPath {
+			writeError(out, 400, "路径需由本机管理")
+			return
+		}
+		if value, changed := fields["data_dir"]; key == "geo" && changed {
+			dir, ok := value.(string)
+			dir = strings.TrimSpace(dir)
+			current := w.api.cfg.Get().Geo.DataDir
+			if dir != current {
+				dir = filepath.Clean(dir)
+			}
+			if !ok || dir == "" || (dir != current && w.api.cfg.CheckWebGeoDir(dir) != nil) {
+				writeError(out, http.StatusBadRequest, "请输入应用目录内有效的 Geo 数据子目录")
 				return
 			}
+			fields["data_dir"] = dir
 		}
 	}
 	if err := w.api.cfg.Update(patch); err != nil {

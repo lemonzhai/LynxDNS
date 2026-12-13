@@ -1,4 +1,5 @@
 "use client"
+import {t} from '../../locale';
 
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
@@ -25,7 +26,7 @@ function Command({
 }
 
 function CommandDrawer({
-  title = "快速查找页面",
+  title = t("快速查找页面"),
   children,
   onCloseAutoFocus,
   ...props
@@ -49,13 +50,13 @@ function CommandInput({
   return (
     <div
       data-slot="command-input-wrapper"
-      className="flex h-9 items-center gap-2 border-b px-3"
+      className="flex h-10 items-center gap-2 border-b px-3 phone:h-11"
     >
       <SearchIcon className="size-4 shrink-0 opacity-50" />
       <CommandPrimitive.Input
         data-slot="command-input"
         className={cn(
-          "flex h-10 w-full rounded-md bg-transparent py-3 text-sm outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50",
+          "flex h-full min-w-0 w-full rounded-md bg-transparent text-sm outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 phone:text-base",
           className
         )}
         {...props}

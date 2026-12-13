@@ -291,6 +291,158 @@
         ]
       }
     },
+    "/overview": {
+      "get": {
+        "operationId": "get_overview",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/OverviewSnapshot"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Persistent dashboard statistics across the configured retention period."
+      }
+    },
+    "/overview/retention": {
+      "patch": {
+        "operationId": "set_overview_retention",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Save the period and discard archived hours outside it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OverviewRetention"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/overview/statistics": {
+      "delete": {
+        "operationId": "delete_overview_statistics",
+        "description": "Clear the historical and live dashboard statistics and begin counting subsequent DNS queries. The retention period and query logs are preserved.",
+        "responses": {
+          "200": {
+            "description": "Statistics cleared",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["code", "message", "data"],
+              "properties": {
+                "code": { "type": "integer" },
+                "message": { "type": "string" },
+                "data": { "type": "object", "nullable": true }
+              }
+            } } }
+          },
+          "default": { "description": "Unauthorized or statistics storage unavailable" }
+        }
+      }
+    },
     "/config": {
       "get": {
         "operationId": "get_config",
@@ -603,6 +755,31 @@
               }
             }
           }
+        }
+      }
+    },
+    "/dns/cache": {
+      "delete": {
+        "operationId": "delete_dns_cache",
+        "summary": "Clear the DNS response cache",
+        "responses": {
+          "200": {
+            "description": "Number of entries removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["code", "message", "data"],
+                  "properties": {
+                    "code": { "type": "integer" },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/DNSCacheClearResult" }
+                  }
+                }
+              }
+            }
+          },
+          "403": { "description": "Administrator session required" }
         }
       }
     },
@@ -1024,10 +1201,38 @@
         }
       }
     },
+    "/migration/adguard/preview": {
+      "post": {
+        "operationId": "preview_adguard_import",
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["yaml"], "properties": {"yaml": {"type": "string"}}}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Preview of a new independent profile",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"$ref": "#/components/schemas/AdGuardImport"}}}}}
+          }
+        }
+      }
+    },
+    "/queries/history/status": {
+      "get": {
+        "operationId": "get_query_archive_status",
+        "summary": "Read query archive usage and process-local error counters",
+        "responses": {
+          "200": {"description": "Archive status", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"$ref": "#/components/schemas/QueryArchiveStatus"}}}}}}
+        }
+      }
+    },
     "/queries/history": {
+      "delete": {
+        "operationId": "clear_query_history",
+        "responses": {"200": {"description": "Query history and its archive cleared"}}
+      },
       "get": {
         "operationId": "get_query_history",
-        "description": "Newest first. At most 1,000 recent records are retained in memory until restart.",
+        "description": "Newest first, with exclusive cursors across recent memory and retained archive segments.",
         "parameters": [
           {
             "in": "query",
@@ -1114,6 +1319,7 @@
                         "entries"
                       ],
                       "properties": {
+                        "archive": {"$ref": "#/components/schemas/QueryArchiveStatus"},
                         "entries": {
                           "type": "array",
                           "items": {
@@ -1161,6 +1367,7 @@
                               "cached": {
                                 "type": "boolean"
                               },
+                              "response_code": {"type":"string"},
                               "matched_rule": {
                                 "type": "string"
                               },
@@ -1194,6 +1401,81 @@
             "description": "Authentication required"
           }
         }
+      }
+    },
+    "/queries/summary": {
+      "get": {
+        "operationId": "get_query_summary",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/QuerySummary"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "5m",
+                "15m",
+                "1h"
+              ],
+              "default": "15m"
+            }
+          }
+        ],
+        "description": "Query counts, block actions, latency and top lists from the retained in-memory query history."
       }
     },
     "/queries/recent": {
@@ -1521,6 +1803,289 @@
         }
       }
     },
+    "/protection/services": {
+      "get": {
+        "operationId": "list_filter_services",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/FilterService"
+                      },
+                      "nullable": false
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "summary": "List available services and domain scopes"
+      }
+    },
+    "/protection/services/sync": {
+      "post": {
+        "operationId": "sync_service_directory",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "count": {
+                          "type": "integer"
+                        },
+                        "sha256": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "summary": "Validate and cache the optional service registry without enabling it",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirm"
+                ],
+                "properties": {
+                  "confirm": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/protection/status": {
+      "get": {
+        "operationId": "get_protection_status",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProtectionStatus"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get current local policy status"
+      }
+    },
+    "/protection/apple-profile": {
+      "post": {
+        "operationId": "export_apple_profile",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/AppleProfile"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "summary": "Generate a removable Apple encrypted DNS settings profile",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppleProfileInput"
+              }
+            }
+          }
+        }
+      }
+    },
     "/routing/options": {
       "get": {
         "operationId": "get_routing_options",
@@ -1584,6 +2149,7 @@
     "/dns/lookup": {
       "post": {
         "operationId": "post_dns_lookup",
+        "summary": "Run a fresh diagnostic lookup using the active DNS rules",
         "responses": {
           "200": {
             "description": "Successful operation",
@@ -1599,8 +2165,7 @@
                       "type": "string"
                     },
                     "data": {
-                      "type": "object",
-                      "additionalProperties": true
+                      "$ref": "#/components/schemas/LookupResult"
                     }
                   },
                   "required": [
@@ -1646,6 +2211,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "trace": {"type": "boolean", "default": false},
+                  "client_ip": {"type": "string", "description": "Optional simulated client IP address."},
+                  "client_id": {"type": "string", "description": "Optional simulated certificate client ID for this diagnostic."},
+                  "dns_label": {"type":"string","description":"Unverified URL or TLS routing label for diagnostics."},
                   "domain": {
                     "type": "string"
                   },
@@ -1660,6 +2229,47 @@
               }
             }
           }
+        }
+      }
+    },
+    "/dns/test-upstream": {
+      "post": {
+        "operationId": "post_dns_test_upstream",
+        "summary": "Send one diagnostic DNS query to a proposed upstream",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["address"],
+                "properties": {
+                  "address": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Diagnostic result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["code", "message", "data"],
+                  "properties": {
+                    "code": { "type": "integer" },
+                    "message": { "type": "string" },
+                    "data": { "$ref": "#/components/schemas/UpstreamTestResult" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid upstream address" },
+          "401": { "description": "Sign-in required" },
+          "403": { "description": "Administrator session required" }
         }
       }
     },
@@ -2032,6 +2642,62 @@
         }
       }
     },
+    "/rules/export": {
+      "get": {
+        "operationId": "get_rules_export",
+        "summary": "Export all custom rules in priority order",
+        "parameters": [
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "csv"], "default": "json" } },
+          { "name": "lang", "in": "query", "description": "Language of CSV headings and actions", "schema": { "type": "string", "enum": ["en", "zh-CN"], "default": "en" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Portable custom rules file",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["code", "message", "data"],
+              "properties": {
+                "code": { "type": "integer" },
+                "message": { "type": "string" },
+                "data": { "oneOf": [{ "$ref": "#/components/schemas/RuleBundle" }, { "$ref": "#/components/schemas/RuleCSVFile" }] }
+              }
+            } } }
+          },
+          "default": { "description": "Rejected or unavailable" }
+        }
+      }
+    },
+    "/rules/import": {
+      "post": {
+        "operationId": "post_rules_import",
+        "summary": "Validate and append custom rules in one update",
+        "description": "Rules with the same normalized domain pattern and action are skipped. Existing rules keep their priority.",
+        "parameters": [
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "csv"], "default": "json" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/RuleBundle" }, { "$ref": "#/components/schemas/RuleCSVFile" }] } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Number of added and duplicate rules",
+            "content": { "application/json": { "schema": {
+              "type": "object",
+              "required": ["code", "message", "data"],
+              "properties": {
+                "code": { "type": "integer" },
+                "message": { "type": "string" },
+                "data": { "$ref": "#/components/schemas/RuleImportResult" }
+              }
+            } } }
+          },
+          "400": { "description": "Malformed file or invalid rule. Error details can include the rule position in data.index, the CSV line in data.line, and the reason in data.reason." },
+          "413": { "description": "Rules file exceeds the request body limit" },
+          "default": { "description": "Rejected or unavailable" }
+        }
+      }
+    },
     "/geo/update": {
       "post": {
         "operationId": "post_geo_update",
@@ -2101,11 +2767,13 @@
                   "target": {
                     "type": "string",
                     "enum": [
+                      "geo",
                       "geosite",
                       "geoip",
                       "ad_filter",
                       "all"
-                    ]
+                    ],
+                    "description": "geo refreshes GeoSite and GeoIP, all keeps the combined legacy update target."
                   }
                 },
                 "required": [
@@ -2306,6 +2974,739 @@
           }
         }
       }
+    },
+    "/geo/filter-lists": {
+      "get": {
+        "operationId": "get_filter_lists",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FilterLists"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "List DNS subscriptions and download status."
+      },
+      "post": {
+        "operationId": "add_filter_list",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FilterListConfig"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Add an independent DNS filter subscription.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilterListInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/geo/filter-lists/{id}": {
+      "put": {
+        "operationId": "edit_filter_list",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FilterListConfig"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Edit a DNS filter subscription.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilterListInput"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_filter_list",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Remove a DNS filter subscription.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/geo/filter-lists/refresh": {
+      "post": {
+        "operationId": "refresh_filter_lists",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Queue refresh for one source or all enabled sources of one kind.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "id"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "kind"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "block",
+                          "allow", "threat", "adult"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/geo/filter-rules": {
+      "get": {
+        "operationId": "get_custom_filter_rules",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/CustomFilterConfig"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Read the saved rules and validation status."
+      },
+      "put": {
+        "operationId": "save_custom_filter_rules",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "text",
+                        "rule_count"
+                      ],
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "description": "UTF-8 rule text, up to 256 KiB."
+                        },
+                        "rule_count": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rule validation failed. Invalid request bodies may return null data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/FilterRuleIssue"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Validate and atomically apply all custom filtering rules.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomFilterInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/geo/filter-rules/test": {
+      "get": {
+        "operationId": "test_saved_filter_rules",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FilterDecision"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Evaluate saved filters for a name without making a DNS request.",
+        "parameters": [
+          {
+            "name": "domain",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "type",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "A"
+            }
+          },
+          {
+            "name": "client_ip",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "Client address to use when evaluating `$client` and `$ctag`."
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "test_filter_draft",
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/FilterDecision"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Rejected or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rule validation failed. Invalid request bodies may return null data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/FilterRuleIssue"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message",
+                    "data"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Preview a draft against the current effective filters without saving it.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomFilterDraft"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2330,7 +3731,9 @@
             "pattern": "^[a-f0-9]{64}$"
           }
         },
-        "required": ["ticket"]
+        "required": [
+          "ticket"
+        ]
       },
       "LoginRequest": {
         "type": "object",
@@ -2426,6 +3829,33 @@
           "p95_ms": {
             "type": "number",
             "nullable": true
+          },
+          "queries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocks": {
+            "type": "object",
+            "description": "Counts of blocked queries in an overview time bucket.",
+            "required": [
+              "ad",
+              "rule",
+              "leak"
+            ],
+            "properties": {
+              "ad": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "rule": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "leak": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
           }
         },
         "required": [
@@ -2457,6 +3887,10 @@
               ],
               "nullable": true
             }
+          },
+          "to": {
+            "type": "integer",
+            "description": "End of the retained statistics window in Unix milliseconds, including the current partial bucket."
           }
         },
         "required": [
@@ -2633,22 +4067,12 @@
                 "items": {
                   "type": "string"
                 }
-              },
-              "ad_filter": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
               }
             },
             "required": [
               "domestic",
-              "remote",
-              "ad_filter"
+              "remote"
             ]
-          },
-          "ad_filter_enabled": {
-            "type": "boolean"
           },
           "protection_mode": {
             "type": "string",
@@ -2663,7 +4087,6 @@
           "geosite_loaded",
           "categories",
           "defaults",
-          "ad_filter_enabled",
           "protection_mode"
         ]
       },
@@ -2703,6 +4126,13 @@
           "default"
         ]
       },
+      "RedirectTTLOverride": {
+        "type": "integer",
+        "nullable": true,
+        "minimum": 0,
+        "maximum": 2147483647,
+        "description": "TTL in seconds for this redirect. Null inherits the global redirect TTL. Zero requests no caching. Omitting this field on update preserves an existing override while the rule is a redirect."
+      },
       "RuleBody": {
         "type": "object",
         "properties": {
@@ -2710,10 +4140,12 @@
             "type": "string",
             "enum": [
               "block",
+              "allow",
               "domestic",
               "remote",
               "redirect"
-            ]
+            ],
+            "description": "Allow bypasses DNS ad filtering for a matching domain and retains the normal DNS routing policy."
           },
           "domain": {
             "type": "string"
@@ -2721,6 +4153,7 @@
           "target": {
             "type": "string"
           },
+          "ttl": { "$ref": "#/components/schemas/RedirectTTLOverride" },
           "enabled": {
             "type": "boolean",
             "nullable": true
@@ -2740,7 +4173,15 @@
             "type": "string"
           },
           "type": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "block",
+              "allow",
+              "domestic",
+              "remote",
+              "redirect"
+            ],
+            "description": "Allow bypasses DNS ad filtering for a matching domain and retains the normal DNS routing policy."
           },
           "domain": {
             "type": "string"
@@ -2748,6 +4189,7 @@
           "target": {
             "type": "string"
           },
+          "ttl": { "$ref": "#/components/schemas/RedirectTTLOverride" },
           "enabled": {
             "type": "boolean",
             "nullable": true
@@ -2761,15 +4203,618 @@
           "enabled"
         ]
       },
+      "RuleBundle": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "rules"],
+        "properties": {
+          "version": { "type": "integer", "enum": [1] },
+          "rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "domain"],
+              "properties": {
+                "type": { "type": "string", "enum": ["block", "allow", "domestic", "remote", "redirect"] },
+                "domain": { "type": "string" },
+                "target": { "type": "string", "description": "IP address for a redirect rule" },
+                "ttl": { "$ref": "#/components/schemas/RedirectTTLOverride" },
+                "enabled": { "type": "boolean", "nullable": true, "description": "Omit to enable by default" }
+              }
+            }
+          }
+        }
+      },
+      "RuleCSVFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["csv"],
+        "properties": {
+          "csv": { "type": "string", "description": "UTF-8 comma-separated rules. Domain and action columns are required. An empty TTL inherits the default, and row order determines import priority." }
+        }
+      },
+      "RuleImportResult": {
+        "type": "object",
+        "required": ["added", "skipped"],
+        "properties": {
+          "added": { "type": "integer", "minimum": 0 },
+          "skipped": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "WeeklyWindow": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "nullable": false
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "start",
+          "end"
+        ]
+      },
+      "WeeklySchedule": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "always",
+              "only",
+              "except"
+            ]
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WeeklyWindow"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "ServicePolicy": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/WeeklySchedule"
+          }
+        }
+      },
+      "ProtectionConfig": {
+        "type": "object",
+        "properties": {
+          "disabled": {
+            "type": "boolean"
+          },
+          "paused_until": {
+            "type": "integer",
+            "minimum": 0,
+            "format": "int64"
+          },
+          "blocking_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "empty",
+              "default",
+              "null_ip",
+              "custom_ip",
+              "nxdomain",
+              "refused"
+            ]
+          },
+          "blocking_ipv4": {
+            "type": "string"
+          },
+          "blocking_ipv6": {
+            "type": "string"
+          },
+          "blocked_response_ttl": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true,
+            "maximum": 2147483647
+          },
+          "aaaa_disabled": {
+            "type": "boolean"
+          },
+          "bogus_nxdomain": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "hostsfile_enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AccessConfig": {
+        "type": "object",
+        "properties": {
+          "allowed_clients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "disallowed_clients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "blocked_hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "ratelimit": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "ratelimit_whitelist": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "ratelimit_subnet_len_ipv4": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32,
+            "nullable": true
+          },
+          "ratelimit_subnet_len_ipv6": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 128,
+            "nullable": true
+          },
+          "refuse_any": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DiscoveryConfig": {
+        "type": "object",
+        "properties": {
+          "extended_services": {"type": "boolean"},
+          "firefox_canary": {
+            "type": "boolean"
+          },
+          "dhcp_leases": {
+            "type": "boolean"
+          },
+          "handle_ddr": {
+            "type": "boolean"
+          },
+          "hostname": {
+            "type": "string"
+          }
+        }
+      },
+      "FilterService": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": false
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "group",
+          "domains"
+        ]
+      },
+      "ProtectionStatus": {
+        "type": "object",
+        "properties": {
+          "registry": {"type": "object", "nullable": true, "properties": {"count": {"type": "integer"}, "sha256": {"type": "string"}, "updated_at": {"type": "string"}}},
+          "extended_services": {"type": "boolean"},
+          "denied": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limited": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hosts_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "hosts_error": {
+            "type": "boolean"
+          },
+          "paused": {
+            "type": "boolean"
+          },
+          "dns_enabled": {
+            "type": "boolean"
+          },
+          "adult_geo": {
+            "type": "boolean"
+          },
+          "threat_geo": {
+            "type": "boolean"
+          },
+          "adult_active": {
+            "type": "boolean"
+          },
+          "threat_active": {
+            "type": "boolean"
+          },
+          "allow_active": {
+            "type": "boolean"
+          },
+          "block_active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AppleProfileInput": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "doh",
+              "dot"
+            ]
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "dns_label": {
+            "type": "string"
+          },
+          "ssid": {
+            "type": "string"
+          },
+          "all_networks": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "protocol",
+          "hostname"
+        ]
+      },
+      "AppleProfile": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename",
+          "content",
+          "endpoint"
+        ]
+      },
+      "AdvancedSettings": {
+        "type": "object",
+        "properties": {
+          "client_defaults": {
+            "$ref": "#/components/schemas/ClientPolicy"
+          },
+          "client_groups": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "policy"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "policy": {
+                  "$ref": "#/components/schemas/ClientPolicy"
+                }
+              }
+            }
+          },
+          "family": {
+            "type": "object",
+            "properties": {
+              "blocked_domains": {
+                "type": "array",
+                "nullable": true,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "safe_search": {
+                "type": "boolean"
+              },
+              "start": {
+                "type": "string"
+              },
+              "end": {
+                "type": "string"
+              },
+              "engines": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "nullable": true
+              },
+              "force_search": {
+                "type": "boolean"
+              },
+              "schedule": {
+                "$ref": "#/components/schemas/WeeklySchedule"
+              }
+            }
+          },
+          "filter_clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterClient"
+            }
+          },
+          "cache": {
+            "type": "object",
+            "properties": {
+              "client_ttl_max": {
+                "type": "integer",
+                "nullable": true,
+                "minimum": 0,
+                "maximum": 2147483647,
+                "description": "Cap for TTLs sent to clients in forwarded answers, in seconds. Null follows upstream TTLs. Applies to cached answers as well as new lookups."
+              },
+              "redirect_ttl": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647,
+                "description": "TTL in seconds for locally generated address rewrites. Defaults to 60 on initial load. Omit from a PATCH to keep the saved value."
+              }
+            },
+            "additionalProperties": true
+          },
+          "protection": {
+            "$ref": "#/components/schemas/ProtectionConfig"
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/DiscoveryConfig"
+          },
+          "access": {
+            "$ref": "#/components/schemas/AccessConfig"
+          }
+        },
+        "additionalProperties": true
+      },
+      "FilterClient": {
+        "type": "object",
+        "required": [
+          "name",
+          "addresses"
+        ],
+        "properties": {
+          "group": {
+            "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/ClientPolicy"
+          },
+          "name": {
+            "type": "string",
+            "description": "Client name used by `$client`."
+          },
+          "client_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,63}$",
+            "description": "Verified client certificate common name."
+          },
+          "addresses": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            },
+            "description": "Client IP addresses or CIDRs. A verified certificate identity takes priority, followed by the most specific address."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$"
+            },
+            "description": "Client tags used by `$ctag`."
+          },
+          "dns_label": {
+            "type": "string"
+          },
+          "macs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "ClientPolicy": {
+        "type": "object",
+        "properties": {
+          "filtering": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "family": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "upstream": {
+            "type": "string",
+            "enum": [
+              "",
+              "default",
+              "domestic",
+              "remote"
+            ]
+          },
+          "parental": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "safe_browsing": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "blocked_services": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "nullable": true
+              },
+              "schedule": {
+                "$ref": "#/components/schemas/WeeklySchedule"
+              }
+            }
+          },
+          "search_engines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          }
+        }
+      },
+      "AdGuardImport": {
+        "type": "object",
+        "required": ["upstreams", "subscriptions", "clients", "custom_rules", "warnings"],
+        "properties": {
+          "upstreams": {"type": "integer"},
+          "subscriptions": {"type": "integer"},
+          "clients": {"type": "integer"},
+          "custom_rules": {"type": "integer"},
+          "rewrites": {"type": "integer"},
+          "routes": {"type": "integer"},
+          "fields": {"type": "array", "items": {"type": "object", "required": ["source","status"], "properties": {
+            "source": {"type": "string"}, "status": {"type": "string", "enum": ["mapped","partial","review","ignored"]},
+            "target": {"type": "string"}, "reason": {"type": "string"}
+          }}},
+          "warnings": {"type": "array", "items": {"type": "string"}}
+        }
+      },
+      "QueryArchiveStatus": {
+        "type": "object",
+        "required": ["enabled","segments","bytes","limit_bytes","dropped","write_errors","read_errors"],
+        "properties": {
+          "enabled": {"type": "boolean"}, "unavailable": {"type": "boolean"}, "segments": {"type": "integer"}, "bytes": {"type": "integer"},
+          "limit_bytes": {"type": "integer"}, "dropped": {"type": "integer"},
+          "write_errors": {"type": "integer"}, "read_errors": {"type": "integer"}
+        }
+      },
+      "QueryLogSettings": {
+        "type": "object", "additionalProperties": true, "properties": {
+          "persist_queries": {"type": "boolean", "description": "Write a bounded local segmented archive."},
+          "query_history_size_mb": {"type": "integer", "minimum": 0, "maximum": 1024, "description": "Archive budget in MiB. Zero selects 64 MiB."},
+          "query_retention_seconds": {"type": "integer", "minimum": 0, "maximum": 2147483647, "description": "Zero applies only the size limit."},
+          "query_privacy": {"type": "string", "enum": ["full","redacted","off"]}
+        }
+      },
       "ConfigView": {
         "type": "object",
         "properties": {
+          "encrypted_dns": {
+            "type": "object",
+            "properties": {
+              "dot": {
+                "type": "string"
+              },
+              "doh": {
+                "type": "string"
+              },
+              "doq": {
+                "type": "string"
+              },
+              "doh3": {
+                "type": "string"
+              },
+              "client_id_host": {
+                "type": "string"
+              }
+            }
+          },
           "dns": {
             "$ref": "#/components/schemas/DNS"
           },
           "advanced": {
-            "type": "object",
-            "additionalProperties": true
+            "$ref": "#/components/schemas/AdvancedSettings"
           },
           "routing": {
             "type": "object",
@@ -2777,11 +4822,29 @@
           },
           "geo": {
             "type": "object",
+            "required": [
+              "data_dir",
+              "active_data_dir",
+              "storage_root"
+            ],
+            "properties": {
+              "data_dir": {
+                "type": "string",
+                "description": "Directory saved in the configuration"
+              },
+              "active_data_dir": {
+                "type": "string",
+                "description": "Directory used by the running process"
+              },
+              "storage_root": {
+                "type": "string",
+                "description": "Parent directory within which the web console can configure Geo storage"
+              }
+            },
             "additionalProperties": true
           },
           "log": {
-            "type": "object",
-            "additionalProperties": true
+            "$ref": "#/components/schemas/QueryLogSettings"
           }
         },
         "required": [
@@ -2799,8 +4862,7 @@
             "$ref": "#/components/schemas/DNS"
           },
           "advanced": {
-            "type": "object",
-            "additionalProperties": true
+            "$ref": "#/components/schemas/AdvancedSettings"
           },
           "routing": {
             "type": "object",
@@ -2810,13 +4872,711 @@
             "type": "object",
             "additionalProperties": true
           },
-          "log": {
-            "type": "object",
-            "additionalProperties": true
-          }
+          "log": {"$ref": "#/components/schemas/QueryLogSettings"}
         },
         "additionalProperties": false,
         "minProperties": 1
+      },
+      "QueryRank": {
+        "type": "object",
+        "required": [
+          "name",
+          "count"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
+      "QuerySummary": {
+        "type": "object",
+        "required": [
+          "queries",
+          "ad_blocked",
+          "rule_blocked",
+          "leak_blocked",
+          "history_limit",
+          "avg_latency_ms",
+          "history_limited",
+          "clients",
+          "domains",
+          "blocked_domains"
+        ],
+        "properties": {
+          "queries": {
+            "type": "integer"
+          },
+          "ad_blocked": {
+            "type": "integer"
+          },
+          "rule_blocked": {
+            "type": "integer"
+          },
+          "leak_blocked": {
+            "type": "integer"
+          },
+          "history_limit": {
+            "type": "integer"
+          },
+          "avg_latency_ms": {
+            "type": "number",
+            "nullable": true
+          },
+          "history_limited": {
+            "type": "boolean"
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryRank"
+            }
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryRank"
+            }
+          },
+          "blocked_domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryRank"
+            }
+          }
+        }
+      },
+      "OverviewRank": {
+        "type": "object",
+        "required": [
+          "name",
+          "count"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DNSCacheClearResult": {
+        "type": "object",
+        "required": ["cleared_entries"],
+        "properties": {
+          "cleared_entries": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "OverviewSnapshot": {
+        "type": "object",
+        "required": [
+          "retention_days",
+          "can_configure",
+          "storage_problem",
+          "rankings_limited",
+          "totals",
+          "window",
+          "by_action",
+          "clients",
+          "domains",
+          "blocked_domains"
+        ],
+        "properties": {
+          "retention_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          },
+          "can_configure": {
+            "type": "boolean"
+          },
+          "storage_problem": {
+            "type": "boolean"
+          },
+          "rankings_limited": {
+            "type": "boolean"
+          },
+          "totals": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MetricPoint"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "queries"
+                ],
+                "properties": {
+                  "queries": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            ]
+          },
+          "window": {
+            "$ref": "#/components/schemas/MetricWindow"
+          },
+          "by_action": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverviewRank"
+            }
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverviewRank"
+            }
+          },
+          "blocked_domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverviewRank"
+            }
+          }
+        }
+      },
+      "OverviewRetention": {
+        "type": "object",
+        "required": [
+          "retention_days"
+        ],
+        "properties": {
+          "retention_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90
+          }
+        }
+      },
+      "FilterListInput": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "kind",
+          "enabled"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "block",
+              "allow",
+              "threat",
+              "adult"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FilterListSource": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FilterListConfig"
+          },
+          {
+            "type": "object",
+            "required": [
+              "rule_count",
+              "updated_at",
+              "active",
+              "updating"
+            ],
+            "properties": {
+              "rule_count": {
+                "type": "integer"
+              },
+              "updated_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "cached_bytes": {
+                "type": "integer",
+                "description": "Bytes occupied by this source's on-disk cache."
+              },
+              "skipped_lines": {"type":"integer", "description":"Non-comment lines skipped by the active DNS parser."},
+              "first_skipped": {"$ref":"#/components/schemas/FilterRuleIssue"},
+              "updating": {
+                "type": "boolean"
+              },
+              "active": {
+                "type": "boolean",
+                "description": "A downloaded version of this source is enabled in the matcher."
+              },
+              "phase": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "error_detail": {
+                "type": "object",
+                "required": ["reason"],
+                "properties": {
+                  "reason": {"type": "string"},
+                  "http_status": {"type": "integer"},
+                  "capacity": {
+                    "type": "object",
+                    "required": ["requested_rules", "available_rules"],
+                    "properties": {
+                      "requested_rules": {"type": "integer"},
+                      "available_rules": {"type": "integer", "description": "Rules available after excluding the source's previous active index."}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "LookupResult": {
+        "type": "object",
+        "required": ["timestamp", "domain", "type", "client_ip", "server_used", "ips", "latency_ms", "action", "matched_rule", "cached", "ttl", "rcode", "answers", "authority", "additional"],
+        "properties": {
+          "timestamp": { "type": "string", "format": "date-time" },
+          "domain": { "type": "string" },
+          "type": { "type": "string" },
+          "client_ip": { "type": "string" },
+          "server_used": { "type": "string" },
+          "ips": { "type": "array", "nullable": true, "items": { "type": "string" } },
+          "latency_ms": { "type": "number" },
+          "action": { "type": "string" },
+          "response_code":{"type":"string"},
+          "matched_rule": { "type": "string" },
+          "cached": { "type": "boolean" },
+          "ttl": { "type": "integer", "minimum": 0 },
+          "rcode": { "type": "string", "example": "NOERROR" },
+          "match": { "$ref": "#/components/schemas/LookupRuleMatch" },
+          "trace": { "$ref": "#/components/schemas/LookupTrace" },
+          "answers": { "type": "array", "items": { "$ref": "#/components/schemas/LookupDNSRecord" } },
+          "authority": { "type": "array", "items": { "$ref": "#/components/schemas/LookupDNSRecord" } },
+          "additional": { "type": "array", "items": { "$ref": "#/components/schemas/LookupDNSRecord" } }
+        }
+      },
+      "LookupRuleMatch": {
+        "type": "object",
+        "required": ["source"],
+        "properties": {
+          "source": { "type": "string" },
+          "source_name": { "type": "string" },
+          "rule": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "record_type": { "type": "string" },
+          "record_value": { "type": "string" }
+        }
+      },
+      "LookupTrace": {
+        "type": "object",
+        "required": [
+          "client",
+          "duration_ms"
+        ],
+        "properties": {
+          "client": {
+            "type": "object",
+            "required": [
+              "filtering",
+              "family"
+            ],
+            "properties": {
+              "ip": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "group": {
+                "type": "string"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "filtering": {
+                "type": "boolean"
+              },
+              "family": {
+                "type": "boolean"
+              },
+              "upstream": {
+                "type": "string"
+              },
+              "dns_label": {
+                "type": "string"
+              },
+              "service_filtering": {
+                "type": "boolean"
+              },
+              "safe_browsing": {
+                "type": "boolean"
+              },
+              "parental": {
+                "type": "boolean"
+              }
+            }
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LookupRuleMatch"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/LookupRuleMatch"
+          },
+          "filter_action": {
+            "type": "string"
+          },
+          "upstream_group": {
+            "type": "string"
+          },
+          "upstream_reason": {
+            "type": "string"
+          },
+          "upstream_name": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "server",
+                "status",
+                "latency_ms"
+              ],
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "rcode": {
+                  "type": "string"
+                },
+                "latency_ms": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "response_filter": {
+            "$ref": "#/components/schemas/LookupRuleMatch"
+          },
+          "duration_ms": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "LookupDNSRecord": {
+        "type": "object",
+        "required": ["name", "type", "data", "ttl"],
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": "string" },
+          "data": { "type": "string" },
+          "ttl": { "type": "integer", "minimum": 0 }
+        }
+      },
+      "UpstreamTestResult": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ok", "timeout", "failed", "dns_error"]
+          },
+          "latency_ms": { "type": "number" },
+          "rcode": { "type": "string" }
+        }
+      },
+      "FilterLists": {
+        "type": "object",
+        "required": [
+          "sources",
+          "can_configure",
+          "filter_paused",
+          "update_interval_hours"
+        ],
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FilterListSource"
+            }
+          },
+          "usage": {
+            "type": "object",
+            "required": ["active_rules", "active_rule_limit", "cached_rules", "cached_bytes", "uncounted_cached_lists"],
+            "properties": {
+              "active_rules": {"type": "integer", "description": "Rules in active subscription indexes, summed across sources."},
+              "active_rule_limit": {"type": "integer"},
+              "cached_rules": {"type": "integer", "description": "Known rule count across all saved subscription caches."},
+              "cached_bytes": {"type": "integer", "description": "Total bytes occupied by saved subscription caches."},
+              "uncounted_cached_lists": {"type": "integer", "description": "Legacy caches without a recorded rule count."},
+              "unique_plain_rules": {"type": "integer", "description": "Distinct normalized domain keys in the shared index."},
+              "complex_rules": {"type": "integer", "description": "Active records using the general matcher."},
+              "estimated_active_bytes": {"type": "integer", "description": "Estimated bytes of active subscription indexes."},
+              "max_source_bytes": {"type": "integer"},
+              "cached_byte_limit": {"type": "integer"}
+            }
+          },
+          "can_configure": {
+            "type": "boolean"
+          },
+          "filter_paused": { "type": "boolean", "description": "Whether global filtering is paused at the time of this response." },
+          "paused_until": { "type": "integer", "format": "int64", "description": "Unix time for automatic resume. Absent for manual pauses." },
+          "builtin": {
+            "$ref": "#/components/schemas/BuiltinFilterListStatus"
+          },
+          "update_interval_hours": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 168
+          }
+        }
+      },
+      "FilterListConfig": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FilterListInput"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "FilterRuleIssue": {
+        "type": "object",
+        "required": [
+          "line",
+          "reason"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "CustomFilterConfig": {
+        "type": "object",
+        "required": [
+          "text",
+          "rule_count",
+          "can_configure"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "rule_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "can_configure": {
+            "type": "boolean"
+          },
+          "issue": {
+            "$ref": "#/components/schemas/FilterRuleIssue"
+          },
+          "skipped_lines": {"type":"integer"},
+          "first_skipped": {"$ref":"#/components/schemas/FilterRuleIssue"}
+        }
+      },
+      "CustomFilterInput": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "UTF-8 rule text, up to 256 KiB."
+          }
+        }
+      },
+      "CustomFilterDraft": {
+        "type": "object",
+        "required": [
+          "domain",
+          "type",
+          "draft"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "client_ip": {
+            "type": "string",
+            "description": "Client address to use when evaluating `$client` and `$ctag`."
+          },
+          "draft": {
+            "type": "string",
+            "description": "UTF-8 rule text, up to 256 KiB."
+          }
+        }
+      },
+      "FilterDecision": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "block",
+              "allow",
+              "rewrite",
+              "none"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "custom",
+              "subscription",
+              "builtin",
+              "geosite",
+              "routing_rule",
+              "hosts",
+              "family",
+              "service",
+              "threat",
+              "adult",
+              "access",
+              "system",
+              "bogus"
+            ]
+          },
+          "source_name": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "address": {
+            "type": "string"
+          },
+          "canonical_name": {
+            "type": "string",
+            "description": "Target of a CNAME rewrite."
+          },
+          "rcode": {
+            "type": "integer",
+            "description": "Nonzero DNS response code for a rewrite."
+          },
+          "important": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BuiltinFilterListStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "url",
+          "backup_urls",
+          "rule_count",
+          "updated_at",
+          "active",
+          "updating",
+          "error",
+          "phase",
+          "percent"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          },
+          "backup_urls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "rule_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "updating": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "nullable": true
+          }
+        }
       }
     }
   }

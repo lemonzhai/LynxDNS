@@ -26,6 +26,8 @@ advanced:
     enabled: true
     size: 4096
     lazy: true
+    client_ttl_max: null
+    redirect_ttl: 60
   leak_protection:
     enabled: true
     mode: loose
@@ -35,9 +37,9 @@ advanced:
 geo:
   auto_update: true
   update_cron: "0 3 * * *"
+  ad_filter_update_hours: 24
   geosite_url: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
   geoip_url: "https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip.dat"
-  ad_filter_url: "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt"
   data_dir: "/etc/lynxdns/data"
 
 routing:
@@ -51,8 +53,6 @@ routing:
       - "cn"
       - "apple-cn"
       - "google-cn"
-    ad_filter:
-      - "category-ads-all"
   geoip:
     remote:
       - "!cn"

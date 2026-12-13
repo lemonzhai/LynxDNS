@@ -139,8 +139,8 @@ lynxdns-core/
 | `LoadGeoip(path) error` | 加载 GeoIP 数据（支持 protobuf 和文本格式） |
 | `LoadAdFilter(path) error` | 加载广告过滤规则 |
 | `LoadAll() error` | 加载全部数据 |
-| `MatchGeosite(domain, categories) bool` | GeoSite 匹配 |
-| `MatchAdFilter(domain) bool` | 广告域名匹配 |
+| `MatchedGeosite(domain, categories) string` | 按配置顺序返回首个匹配的 GeoSite 分类 |
+| `MatchedAdFilter(domain) string` | 返回命中的旧版广告规则 |
 | `GetGeositeStatus() GeoStatus` | GeoSite 状态 |
 | `GetGeoipStatus() GeoStatus` | GeoIP 状态 |
 | `GetAdFilterStatus() GeoStatus` | 广告过滤状态 |

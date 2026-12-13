@@ -39,6 +39,8 @@ type Stats struct {
 	latIdx    int     // 环形写入位置
 	latCount  int     // 已采样条数（用于分位数计算的有效样本数）
 	latSum    int64   // 延迟总和（ns，计算平均值，O(1)）
+	ewma      atomic.Int64
+	lastQuery atomic.Int64
 
 	mu sync.Mutex
 }
@@ -76,8 +78,20 @@ func (s *Stats) RecordSuccess(latency time.Duration) {
 		s.latCount++
 	}
 	s.latSum += ns
+	average := s.ewma.Load()
+	if average == 0 {
+		average = ns
+	} else {
+		average += (ns - average) / 8
+	}
+	s.ewma.Store(average)
 	s.mu.Unlock()
 }
+
+func (s *Stats) EWMA() time.Duration { return time.Duration(s.ewma.Load()) }
+
+func (s *Stats) MarkAttempt(at time.Time) { s.lastQuery.Store(at.UnixNano()) }
+func (s *Stats) LastAttempt() time.Time   { return time.Unix(0, s.lastQuery.Load()) }
 
 // RecordFailure 记录一次失败请求。isTimeout 为 true 时同时累加超时计数。
 // 不返回 error，内部 recover 兜底，绝不影响 DNS 请求路径。

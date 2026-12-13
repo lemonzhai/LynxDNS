@@ -49,7 +49,6 @@ return view.extend({
 		var adv = config.advanced || {};
 		var cache = adv.cache || {};
 		var leak = adv.leak_protection || {};
-		var adFilter = adv.ad_filter || {};
 		var log = config.log || {};
 
 		var m = E('div', { 'class': 'cbi-map lynxdns-page-advanced' });
@@ -119,11 +118,6 @@ return view.extend({
 			}
 		});
 		section.appendChild(fieldRow('DNS 缓存', clearCacheBtn));
-
-		section.appendChild(E('h3', {}, '广告拦截'));
-		var adFilterEnabledSwitch = E('input', { 'type': 'checkbox', 'id': 'cb-adfilter' });
-		if (adFilter.enabled !== false) adFilterEnabledSwitch.checked = true;
-		section.appendChild(fieldRow('启用广告拦截', adFilterEnabledSwitch));
 
 		section.appendChild(E('h3', {}, 'DNS 防泄漏'));
 		savedLeakMode = ['standard', 'strict', 'loose'].indexOf(leak.mode) !== -1 ? leak.mode : 'loose';
@@ -278,9 +272,6 @@ return view.extend({
 				leak_protection: {
 					enabled: leakModeSelect.value !== 'off',
 					mode: leakModeSelect.value === 'off' ? savedLeakMode : leakModeSelect.value
-				},
-				ad_filter: {
-					enabled: document.getElementById('cb-adfilter').checked
 				}
 			},
 			log: {

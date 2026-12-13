@@ -1,6 +1,7 @@
 
 config lynxdns 'main'
 	option enabled '0'
+	option dns_access 'off'
 
 config api 'api'
 	option addr '127.0.0.1'

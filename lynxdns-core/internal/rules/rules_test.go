@@ -1,6 +1,9 @@
 package rules
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestMatchModes(t *testing.T) {
 	for _, tc := range []struct{ pattern, yes, no string }{
@@ -40,5 +43,32 @@ func TestRulePriorityAndDisable(t *testing.T) {
 	e.Delete(a.ID)
 	if e.Match("example.test").Matched {
 		t.Fatal("deleted rule matched")
+	}
+}
+
+func TestRuleChangesRejectEmptyPatternsAndClearStaleTargets(t *testing.T) {
+	for _, action := range []RuleType{TypeBlock, TypeAllow, TypeDomestic, TypeRemote} {
+		t.Run(string(action), func(t *testing.T) {
+			e := NewEngine()
+			r, err := e.Add(TypeRedirect, "valid.test", "192.0.2.8", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []string{"regexp:", "keyword:  "} {
+				if _, err := e.Add(action, bad, "", true); !errors.Is(err, errEmptyMatch) {
+					t.Fatalf("add %q: %v", bad, err)
+				}
+				if _, err := e.Update(r.ID, action, bad, "", nil); !errors.Is(err, errEmptyMatch) {
+					t.Fatalf("update to %q: %v", bad, err)
+				}
+			}
+			if result := e.Match("valid.test"); result.RuleType != TypeRedirect || result.Target != "192.0.2.8" {
+				t.Fatalf("invalid update changed the rule: %+v", result)
+			}
+			updated, err := e.Update(r.ID, action, "", "", nil)
+			if err != nil || updated.Type != action || updated.Target != "" {
+				t.Fatalf("stale target after switching to %s: %+v %v", action, updated, err)
+			}
+		})
 	}
 }

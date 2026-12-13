@@ -69,6 +69,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Persistent dashboard statistics across the configured retention period. */
+        get: operations["get_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/overview/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Save the period and discard archived hours outside it. */
+        patch: operations["set_overview_retention"];
+        trace?: never;
+    };
+    "/overview/statistics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Clear the historical and live dashboard statistics and begin counting subsequent DNS queries. The retention period and query logs are preserved. */
+        delete: operations["delete_overview_statistics"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config": {
         parameters: {
             query?: never;
@@ -128,6 +179,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/cache": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear the DNS response cache */
+        delete: operations["delete_dns_cache"];
         options?: never;
         head?: never;
         patch?: never;
@@ -229,6 +297,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/migration/adguard/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview_adguard_import"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queries/history/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read query archive usage and process-local error counters */
+        get: operations["get_query_archive_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/queries/history": {
         parameters: {
             query?: never;
@@ -236,8 +337,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Newest first. At most 1,000 recent records are retained in memory until restart. */
+        /** @description Newest first, with exclusive cursors across recent memory and retained archive segments. */
         get: operations["get_query_history"];
+        put?: never;
+        post?: never;
+        delete: operations["clear_query_history"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/queries/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Query counts, block actions, latency and top lists from the retained in-memory query history. */
+        get: operations["get_query_summary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -372,6 +490,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/protection/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List available services and domain scopes */
+        get: operations["list_filter_services"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/protection/services/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate and cache the optional service registry without enabling it */
+        post: operations["sync_service_directory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/protection/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get current local policy status */
+        get: operations["get_protection_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/protection/apple-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generate a removable Apple encrypted DNS settings profile */
+        post: operations["export_apple_profile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/routing/options": {
         parameters: {
             query?: never;
@@ -398,7 +584,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Run a fresh diagnostic lookup using the active DNS rules */
         post: operations["post_dns_lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dns/test-upstream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one diagnostic DNS query to a proposed upstream */
+        post: operations["post_dns_test_upstream"];
         delete?: never;
         options?: never;
         head?: never;
@@ -447,6 +651,43 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["post_rules_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rules/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export all custom rules in priority order */
+        get: operations["get_rules_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/rules/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate and append custom rules in one update
+         * @description Rules with the same normalized domain pattern and action are skipped. Existing rules keep their priority.
+         */
+        post: operations["post_rules_import"];
         delete?: never;
         options?: never;
         head?: never;
@@ -518,6 +759,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/geo/filter-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List DNS subscriptions and download status. */
+        get: operations["get_filter_lists"];
+        put?: never;
+        /** @description Add an independent DNS filter subscription. */
+        post: operations["add_filter_list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/geo/filter-lists/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Edit a DNS filter subscription. */
+        put: operations["edit_filter_list"];
+        post?: never;
+        /** @description Remove a DNS filter subscription. */
+        delete: operations["delete_filter_list"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/geo/filter-lists/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue refresh for one source or all enabled sources of one kind. */
+        post: operations["refresh_filter_lists"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/geo/filter-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the saved rules and validation status. */
+        get: operations["get_custom_filter_rules"];
+        /** @description Validate and atomically apply all custom filtering rules. */
+        put: operations["save_custom_filter_rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/geo/filter-rules/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Evaluate saved filters for a name without making a DNS request. */
+        get: operations["test_saved_filter_rules"];
+        put?: never;
+        /** @description Preview a draft against the current effective filters without saving it. */
+        post: operations["test_filter_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -550,11 +880,20 @@ export interface components {
             cache_pct: number | null;
             avg_ms: number | null;
             p95_ms: number | null;
+            queries?: number;
+            /** @description Counts of blocked queries in an overview time bucket. */
+            blocks?: {
+                ad: number;
+                rule: number;
+                leak: number;
+            };
         };
         MetricWindow: {
             from: number;
             step_seconds: number;
             points: (components["schemas"]["MetricPoint"] | null)[];
+            /** @description End of the retained statistics window in Unix milliseconds, including the current partial bucket. */
+            to?: number;
         };
         UpdateJob: {
             id: string;
@@ -599,9 +938,7 @@ export interface components {
             defaults: {
                 domestic: string[];
                 remote: string[];
-                ad_filter: string[];
             };
-            ad_filter_enabled: boolean;
             /** @enum {string} */
             protection_mode: "loose" | "standard" | "strict";
         };
@@ -612,49 +949,502 @@ export interface components {
             /** @enum {string} */
             default: "domestic" | "remote";
         };
+        /** @description TTL in seconds for this redirect. Null inherits the global redirect TTL. Zero requests no caching. Omitting this field on update preserves an existing override while the rule is a redirect. */
+        RedirectTTLOverride: number | null;
         RuleBody: {
-            /** @enum {string} */
-            type: "block" | "domestic" | "remote" | "redirect";
+            /**
+             * @description Allow bypasses DNS ad filtering for a matching domain and retains the normal DNS routing policy.
+             * @enum {string}
+             */
+            type: "block" | "allow" | "domestic" | "remote" | "redirect";
             domain: string;
             target: string;
+            ttl?: components["schemas"]["RedirectTTLOverride"];
             enabled: boolean | null;
         };
         Rule: {
             id: string;
-            type: string;
+            /**
+             * @description Allow bypasses DNS ad filtering for a matching domain and retains the normal DNS routing policy.
+             * @enum {string}
+             */
+            type: "block" | "allow" | "domestic" | "remote" | "redirect";
             domain: string;
             target: string;
+            ttl?: components["schemas"]["RedirectTTLOverride"];
             enabled: boolean | null;
         };
-        ConfigView: {
-            dns: components["schemas"]["DNS"];
-            advanced: {
+        RuleBundle: {
+            /** @enum {integer} */
+            version: 1;
+            rules: {
+                /** @enum {string} */
+                type: "block" | "allow" | "domestic" | "remote" | "redirect";
+                domain: string;
+                /** @description IP address for a redirect rule */
+                target?: string;
+                ttl?: components["schemas"]["RedirectTTLOverride"];
+                /** @description Omit to enable by default */
+                enabled?: boolean | null;
+            }[];
+        };
+        RuleCSVFile: {
+            /** @description UTF-8 comma-separated rules. Domain and action columns are required. An empty TTL inherits the default, and row order determines import priority. */
+            csv: string;
+        };
+        RuleImportResult: {
+            added: number;
+            skipped: number;
+        };
+        WeeklyWindow: {
+            days: number[];
+            start: string;
+            end: string;
+        };
+        WeeklySchedule: {
+            /** @enum {string} */
+            mode?: "" | "always" | "only" | "except";
+            time_zone?: string;
+            windows?: components["schemas"]["WeeklyWindow"][] | null;
+        };
+        ServicePolicy: {
+            ids?: string[] | null;
+            schedule?: components["schemas"]["WeeklySchedule"];
+        };
+        ProtectionConfig: {
+            disabled?: boolean;
+            /** Format: int64 */
+            paused_until?: number;
+            /** @enum {string} */
+            blocking_mode?: "" | "empty" | "default" | "null_ip" | "custom_ip" | "nxdomain" | "refused";
+            blocking_ipv4?: string;
+            blocking_ipv6?: string;
+            blocked_response_ttl?: number | null;
+            aaaa_disabled?: boolean;
+            bogus_nxdomain?: string[] | null;
+            hostsfile_enabled?: boolean;
+        };
+        AccessConfig: {
+            allowed_clients?: string[] | null;
+            disallowed_clients?: string[] | null;
+            blocked_hosts?: string[] | null;
+            ratelimit?: number;
+            ratelimit_whitelist?: string[] | null;
+            ratelimit_subnet_len_ipv4?: number | null;
+            ratelimit_subnet_len_ipv6?: number | null;
+            refuse_any?: boolean;
+        };
+        DiscoveryConfig: {
+            extended_services?: boolean;
+            firefox_canary?: boolean;
+            dhcp_leases?: boolean;
+            handle_ddr?: boolean;
+            hostname?: string;
+        };
+        FilterService: {
+            id: string;
+            name: string;
+            group: string;
+            domains: string[];
+        };
+        ProtectionStatus: {
+            registry?: {
+                count?: number;
+                sha256?: string;
+                updated_at?: string;
+            } | null;
+            extended_services?: boolean;
+            denied?: number;
+            limited?: number;
+            hosts_count?: number;
+            hosts_error?: boolean;
+            paused?: boolean;
+            dns_enabled?: boolean;
+            adult_geo?: boolean;
+            threat_geo?: boolean;
+            adult_active?: boolean;
+            threat_active?: boolean;
+            allow_active?: boolean;
+            block_active?: boolean;
+        };
+        AppleProfileInput: {
+            /** @enum {string} */
+            protocol: "doh" | "dot";
+            hostname: string;
+            addresses?: string[] | null;
+            dns_label?: string;
+            ssid?: string;
+            all_networks?: boolean;
+        };
+        AppleProfile: {
+            filename: string;
+            content: string;
+            endpoint: string;
+        };
+        AdvancedSettings: {
+            client_defaults?: components["schemas"]["ClientPolicy"];
+            client_groups?: {
+                name: string;
+                policy: components["schemas"]["ClientPolicy"];
+            }[] | null;
+            family?: {
+                blocked_domains?: string[] | null;
+                safe_search?: boolean;
+                start?: string;
+                end?: string;
+                engines?: string[] | null;
+                force_search?: boolean;
+                schedule?: components["schemas"]["WeeklySchedule"];
+            };
+            filter_clients?: components["schemas"]["FilterClient"][];
+            cache?: {
+                /** @description Cap for TTLs sent to clients in forwarded answers, in seconds. Null follows upstream TTLs. Applies to cached answers as well as new lookups. */
+                client_ttl_max?: number | null;
+                /** @description TTL in seconds for locally generated address rewrites. Defaults to 60 on initial load. Omit from a PATCH to keep the saved value. */
+                redirect_ttl?: number;
+            } & {
                 [key: string]: unknown;
             };
+            protection?: components["schemas"]["ProtectionConfig"];
+            discovery?: components["schemas"]["DiscoveryConfig"];
+            access?: components["schemas"]["AccessConfig"];
+        } & {
+            [key: string]: unknown;
+        };
+        FilterClient: {
+            group?: string;
+            policy?: components["schemas"]["ClientPolicy"];
+            /** @description Client name used by `$client`. */
+            name: string;
+            /** @description Verified client certificate common name. */
+            client_id?: string;
+            /** @description Client IP addresses or CIDRs. A verified certificate identity takes priority, followed by the most specific address. */
+            addresses: string[] | null;
+            /** @description Client tags used by `$ctag`. */
+            tags?: string[];
+            dns_label?: string;
+            macs?: string[] | null;
+        };
+        ClientPolicy: {
+            filtering?: boolean | null;
+            family?: boolean | null;
+            /** @enum {string} */
+            upstream?: "" | "default" | "domestic" | "remote";
+            parental?: boolean | null;
+            safe_browsing?: boolean | null;
+            blocked_services?: {
+                ids?: string[] | null;
+                schedule?: components["schemas"]["WeeklySchedule"];
+            } | null;
+            search_engines?: string[] | null;
+        };
+        AdGuardImport: {
+            upstreams: number;
+            subscriptions: number;
+            clients: number;
+            custom_rules: number;
+            rewrites?: number;
+            routes?: number;
+            fields?: {
+                source: string;
+                /** @enum {string} */
+                status: "mapped" | "partial" | "review" | "ignored";
+                target?: string;
+                reason?: string;
+            }[];
+            warnings: string[];
+        };
+        QueryArchiveStatus: {
+            enabled: boolean;
+            unavailable?: boolean;
+            segments: number;
+            bytes: number;
+            limit_bytes: number;
+            dropped: number;
+            write_errors: number;
+            read_errors: number;
+        };
+        QueryLogSettings: {
+            /** @description Write a bounded local segmented archive. */
+            persist_queries?: boolean;
+            /** @description Archive budget in MiB. Zero selects 64 MiB. */
+            query_history_size_mb?: number;
+            /** @description Zero applies only the size limit. */
+            query_retention_seconds?: number;
+            /** @enum {string} */
+            query_privacy?: "full" | "redacted" | "off";
+        } & {
+            [key: string]: unknown;
+        };
+        ConfigView: {
+            encrypted_dns?: {
+                dot?: string;
+                doh?: string;
+                doq?: string;
+                doh3?: string;
+                client_id_host?: string;
+            };
+            dns: components["schemas"]["DNS"];
+            advanced: components["schemas"]["AdvancedSettings"];
             routing: {
                 [key: string]: unknown;
             };
             geo: {
+                /** @description Directory saved in the configuration */
+                data_dir: string;
+                /** @description Directory used by the running process */
+                active_data_dir: string;
+                /** @description Parent directory within which the web console can configure Geo storage */
+                storage_root: string;
+            } & {
                 [key: string]: unknown;
             };
-            log: {
-                [key: string]: unknown;
-            };
+            log: components["schemas"]["QueryLogSettings"];
         };
         ConfigPatch: {
             dns?: components["schemas"]["DNS"];
-            advanced?: {
-                [key: string]: unknown;
-            };
+            advanced?: components["schemas"]["AdvancedSettings"];
             routing?: {
                 [key: string]: unknown;
             };
             geo?: {
                 [key: string]: unknown;
             };
-            log?: {
-                [key: string]: unknown;
+            log?: components["schemas"]["QueryLogSettings"];
+        };
+        QueryRank: {
+            name: string;
+            count: number;
+        };
+        QuerySummary: {
+            queries: number;
+            ad_blocked: number;
+            rule_blocked: number;
+            leak_blocked: number;
+            history_limit: number;
+            avg_latency_ms: number | null;
+            history_limited: boolean;
+            clients: components["schemas"]["QueryRank"][];
+            domains: components["schemas"]["QueryRank"][];
+            blocked_domains: components["schemas"]["QueryRank"][];
+        };
+        OverviewRank: {
+            name: string;
+            count: number;
+        };
+        DNSCacheClearResult: {
+            cleared_entries: number;
+        };
+        OverviewSnapshot: {
+            retention_days: number;
+            can_configure: boolean;
+            storage_problem: boolean;
+            rankings_limited: boolean;
+            totals: components["schemas"]["MetricPoint"] & {
+                queries: number;
             };
+            window: components["schemas"]["MetricWindow"];
+            by_action: {
+                [key: string]: number;
+            };
+            clients: components["schemas"]["OverviewRank"][];
+            domains: components["schemas"]["OverviewRank"][];
+            blocked_domains: components["schemas"]["OverviewRank"][];
+        };
+        OverviewRetention: {
+            retention_days: number;
+        };
+        FilterListInput: {
+            name: string;
+            /** Format: uri */
+            url: string;
+            /** @enum {string} */
+            kind: "block" | "allow" | "threat" | "adult";
+            enabled: boolean;
+        };
+        FilterListSource: components["schemas"]["FilterListConfig"] & {
+            rule_count: number;
+            /** Format: date-time */
+            updated_at: string | null;
+            /** @description Bytes occupied by this source's on-disk cache. */
+            cached_bytes?: number;
+            /** @description Non-comment lines skipped by the active DNS parser. */
+            skipped_lines?: number;
+            first_skipped?: components["schemas"]["FilterRuleIssue"];
+            updating: boolean;
+            /** @description A downloaded version of this source is enabled in the matcher. */
+            active: boolean;
+            phase?: string;
+            error?: string;
+            error_detail?: {
+                reason: string;
+                http_status?: number;
+                capacity?: {
+                    requested_rules: number;
+                    /** @description Rules available after excluding the source's previous active index. */
+                    available_rules: number;
+                };
+            };
+        };
+        LookupResult: {
+            /** Format: date-time */
+            timestamp: string;
+            domain: string;
+            type: string;
+            client_ip: string;
+            server_used: string;
+            ips: string[] | null;
+            latency_ms: number;
+            action: string;
+            response_code?: string;
+            matched_rule: string;
+            cached: boolean;
+            ttl: number;
+            /** @example NOERROR */
+            rcode: string;
+            match?: components["schemas"]["LookupRuleMatch"];
+            trace?: components["schemas"]["LookupTrace"];
+            answers: components["schemas"]["LookupDNSRecord"][];
+            authority: components["schemas"]["LookupDNSRecord"][];
+            additional: components["schemas"]["LookupDNSRecord"][];
+        };
+        LookupRuleMatch: {
+            source: string;
+            source_name?: string;
+            rule?: string;
+            line?: number;
+            record_type?: string;
+            record_value?: string;
+        };
+        LookupTrace: {
+            client: {
+                ip?: string;
+                name?: string;
+                group?: string;
+                client_id?: string;
+                tags?: string[];
+                filtering: boolean;
+                family: boolean;
+                upstream?: string;
+                dns_label?: string;
+                service_filtering?: boolean;
+                safe_browsing?: boolean;
+                parental?: boolean;
+            };
+            routing?: components["schemas"]["LookupRuleMatch"];
+            filter?: components["schemas"]["LookupRuleMatch"];
+            filter_action?: string;
+            upstream_group?: string;
+            upstream_reason?: string;
+            upstream_name?: string;
+            attempts?: {
+                server: string;
+                status: string;
+                rcode?: string;
+                latency_ms: number;
+            }[];
+            response_filter?: components["schemas"]["LookupRuleMatch"];
+            duration_ms: number;
+            error?: string;
+        };
+        LookupDNSRecord: {
+            name: string;
+            type: string;
+            data: string;
+            ttl: number;
+        };
+        UpstreamTestResult: {
+            /** @enum {string} */
+            status: "ok" | "timeout" | "failed" | "dns_error";
+            latency_ms?: number;
+            rcode?: string;
+        };
+        FilterLists: {
+            sources: components["schemas"]["FilterListSource"][];
+            usage?: {
+                /** @description Rules in active subscription indexes, summed across sources. */
+                active_rules: number;
+                active_rule_limit: number;
+                /** @description Known rule count across all saved subscription caches. */
+                cached_rules: number;
+                /** @description Total bytes occupied by saved subscription caches. */
+                cached_bytes: number;
+                /** @description Legacy caches without a recorded rule count. */
+                uncounted_cached_lists: number;
+                /** @description Distinct normalized domain keys in the shared index. */
+                unique_plain_rules?: number;
+                /** @description Active records using the general matcher. */
+                complex_rules?: number;
+                /** @description Estimated bytes of active subscription indexes. */
+                estimated_active_bytes?: number;
+                max_source_bytes?: number;
+                cached_byte_limit?: number;
+            };
+            can_configure: boolean;
+            /** @description Whether global filtering is paused at the time of this response. */
+            filter_paused: boolean;
+            /**
+             * Format: int64
+             * @description Unix time for automatic resume. Absent for manual pauses.
+             */
+            paused_until?: number;
+            builtin?: components["schemas"]["BuiltinFilterListStatus"];
+            update_interval_hours: number;
+        };
+        FilterListConfig: components["schemas"]["FilterListInput"] & {
+            id: string;
+        };
+        FilterRuleIssue: {
+            line: number;
+            reason: string;
+        };
+        CustomFilterConfig: {
+            text: string;
+            rule_count: number;
+            can_configure: boolean;
+            issue?: components["schemas"]["FilterRuleIssue"];
+            skipped_lines?: number;
+            first_skipped?: components["schemas"]["FilterRuleIssue"];
+        };
+        CustomFilterInput: {
+            /** @description UTF-8 rule text, up to 256 KiB. */
+            text: string;
+        };
+        CustomFilterDraft: {
+            domain: string;
+            type: string;
+            /** @description Client address to use when evaluating `$client` and `$ctag`. */
+            client_ip?: string;
+            /** @description UTF-8 rule text, up to 256 KiB. */
+            draft: string;
+        };
+        FilterDecision: {
+            /** @enum {string} */
+            action: "block" | "allow" | "rewrite" | "none";
+            /** @enum {string} */
+            source?: "custom" | "subscription" | "builtin" | "geosite" | "routing_rule" | "hosts" | "family" | "service" | "threat" | "adult" | "access" | "system" | "bogus";
+            source_name?: string;
+            rule?: string;
+            line?: number;
+            address?: string;
+            /** @description Target of a CNAME rewrite. */
+            canonical_name?: string;
+            /** @description Nonzero DNS response code for a rewrite. */
+            rcode?: number;
+            important?: boolean;
+        };
+        BuiltinFilterListStatus: {
+            enabled: boolean;
+            active: boolean;
+            url: string;
+            backup_urls: string[] | null;
+            rule_count: number;
+            /** Format: date-time */
+            updated_at: string | null;
+            updating: boolean;
+            error: string;
+            phase: string;
+            percent: number | null;
         };
     };
     responses: never;
@@ -825,6 +1615,115 @@ export interface operations {
                         data: unknown;
                     };
                 };
+            };
+        };
+    };
+    get_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["OverviewSnapshot"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    set_overview_retention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OverviewRetention"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: Record<string, never> | null;
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    delete_overview_statistics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Statistics cleared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: Record<string, never> | null;
+                    };
+                };
+            };
+            /** @description Unauthorized or statistics storage unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1020,6 +1919,37 @@ export interface operations {
                         data: unknown;
                     };
                 };
+            };
+        };
+    };
+    delete_dns_cache: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Number of entries removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["DNSCacheClearResult"];
+                    };
+                };
+            };
+            /** @description Administrator session required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1296,6 +2226,56 @@ export interface operations {
             };
         };
     };
+    preview_adguard_import: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    yaml: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Preview of a new independent profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: components["schemas"]["AdGuardImport"];
+                    };
+                };
+            };
+        };
+    };
+    get_query_archive_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Archive status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data?: components["schemas"]["QueryArchiveStatus"];
+                    };
+                };
+            };
+        };
+    };
     get_query_history: {
         parameters: {
             query?: {
@@ -1330,6 +2310,7 @@ export interface operations {
                         code: number;
                         message: string;
                         data: {
+                            archive?: components["schemas"]["QueryArchiveStatus"];
                             entries: {
                                 id: string;
                                 /** Format: date-time */
@@ -1341,6 +2322,7 @@ export interface operations {
                                 server_used: string;
                                 latency_ms: number;
                                 cached: boolean;
+                                response_code?: string;
                                 matched_rule: string;
                                 ttl: number;
                                 ips: string[] | null;
@@ -1363,6 +2345,63 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    clear_query_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Query history and its archive cleared */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_query_summary: {
+        parameters: {
+            query?: {
+                range?: "5m" | "15m" | "1h";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["QuerySummary"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
             };
         };
     };
@@ -1539,6 +2578,168 @@ export interface operations {
             };
         };
     };
+    list_filter_services: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterService"][];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    sync_service_directory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    confirm: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: {
+                            count?: number;
+                            sha256?: string;
+                            updated_at?: string;
+                        };
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    get_protection_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["ProtectionStatus"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    export_apple_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppleProfileInput"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["AppleProfile"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
     get_routing_options: {
         parameters: {
             query?: never;
@@ -1586,6 +2787,14 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @default false */
+                    trace?: boolean;
+                    /** @description Optional simulated client IP address. */
+                    client_ip?: string;
+                    /** @description Optional simulated certificate client ID for this diagnostic. */
+                    client_id?: string;
+                    /** @description Unverified URL or TLS routing label for diagnostics. */
+                    dns_label?: string;
                     domain: string;
                     type: string;
                 };
@@ -1601,9 +2810,7 @@ export interface operations {
                     "application/json": {
                         code: number;
                         message: string;
-                        data: {
-                            [key: string]: unknown;
-                        };
+                        data: components["schemas"]["LookupResult"];
                     };
                 };
             };
@@ -1619,6 +2826,57 @@ export interface operations {
                         data: unknown;
                     };
                 };
+            };
+        };
+    };
+    post_dns_test_upstream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    address: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Diagnostic result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["UpstreamTestResult"];
+                    };
+                };
+            };
+            /** @description Invalid upstream address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sign-in required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrator session required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1832,6 +3090,92 @@ export interface operations {
             };
         };
     };
+    get_rules_export: {
+        parameters: {
+            query?: {
+                format?: "json" | "csv";
+                /** @description Language of CSV headings and actions */
+                lang?: "en" | "zh-CN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Portable custom rules file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["RuleBundle"] | components["schemas"]["RuleCSVFile"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_rules_import: {
+        parameters: {
+            query?: {
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleBundle"] | components["schemas"]["RuleCSVFile"];
+            };
+        };
+        responses: {
+            /** @description Number of added and duplicate rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["RuleImportResult"];
+                    };
+                };
+            };
+            /** @description Malformed file or invalid rule. Error details can include the rule position in data.index, the CSV line in data.line, and the reason in data.reason. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rules file exceeds the request body limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     post_geo_update: {
         parameters: {
             query?: never;
@@ -1842,8 +3186,11 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** @enum {string} */
-                    target: "geosite" | "geoip" | "ad_filter" | "all";
+                    /**
+                     * @description geo refreshes GeoSite and GeoIP, all keeps the combined legacy update target.
+                     * @enum {string}
+                     */
+                    target: "geo" | "geosite" | "geoip" | "ad_filter" | "all";
                 };
             };
         };
@@ -1975,6 +3322,402 @@ export interface operations {
                         code: number;
                         message: string;
                         data: components["schemas"]["UpdateJob"][];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    get_filter_lists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterLists"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    add_filter_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilterListInput"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterListConfig"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    edit_filter_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FilterListInput"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterListConfig"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    delete_filter_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: Record<string, never> | null;
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    refresh_filter_lists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    id: string;
+                } | {
+                    /** @enum {string} */
+                    kind: "block" | "allow" | "threat" | "adult";
+                };
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: Record<string, never> | null;
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    get_custom_filter_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["CustomFilterConfig"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    save_custom_filter_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFilterInput"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: {
+                            /** @description UTF-8 rule text, up to 256 KiB. */
+                            text: string;
+                            rule_count: number;
+                        };
+                    };
+                };
+            };
+            /** @description Rule validation failed. Invalid request bodies may return null data. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterRuleIssue"] | null;
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    test_saved_filter_rules: {
+        parameters: {
+            query: {
+                domain: string;
+                type?: string;
+                client_ip?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterDecision"];
+                    };
+                };
+            };
+            /** @description Rejected or unavailable */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: unknown;
+                    };
+                };
+            };
+        };
+    };
+    test_filter_draft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFilterDraft"];
+            };
+        };
+        responses: {
+            /** @description Successful operation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterDecision"];
+                    };
+                };
+            };
+            /** @description Rule validation failed. Invalid request bodies may return null data. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        code: number;
+                        message: string;
+                        data: components["schemas"]["FilterRuleIssue"] | null;
                     };
                 };
             };

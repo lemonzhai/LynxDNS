@@ -17,8 +17,11 @@ func TestAuditRejectInvalidGeosite(t *testing.T) {
 	}
 }
 func TestAuditGeositeRegex(t *testing.T) {
-	m := NewManager(t.TempDir())
-	if !m.matchDomainInMap("ad12.test", map[string]bool{`regexp:^ad[0-9]+\.test$`: true}) {
+	m, err := parseGeositeData([]byte("@sample\nregexp:^ad[0-9]+\\.test$\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.MatchedGeosite("ad12.test", []string{"sample"}) != "sample" {
 		t.Fatal("stored geosite regex never matched")
 	}
 }

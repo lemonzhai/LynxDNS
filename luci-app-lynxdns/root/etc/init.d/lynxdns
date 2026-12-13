@@ -6,6 +6,7 @@ USE_PROCD=1
 
 PROG=/etc/lynxdns/lynxdns
 CONF=/etc/lynxdns/config.yaml
+DNS_ACCESS=/usr/libexec/lynxdns-dns-access
 
 start_service() {
 	local enabled recovery
@@ -18,7 +19,7 @@ start_service() {
 	recovery="$PROG"
 	[ ! -x /etc/lynxdns/updates/restore ] || recovery=/etc/lynxdns/updates/restore
 	"$recovery" -config "$CONF" -update-recover || return 1
-	procd_open_instance
+	procd_open_instance instance1
 	procd_set_param command "$PROG" -config "$CONF"
 	procd_set_param env LYNXDNS_LUCI_BRIDGE_SOCKET=/var/run/lynxdns-console/console.sock
 	procd_set_param respawn 3600 5 5
@@ -26,6 +27,22 @@ start_service() {
 	procd_set_param stdout 1
 	procd_set_param file "$CONF"
 	procd_close_instance
+	if [ -f "$DNS_ACCESS" ] && command -v flock >/dev/null; then
+		/bin/sh "$DNS_ACCESS" resume
+		procd_open_instance dns_access
+		procd_set_param command /bin/sh "$DNS_ACCESS" watch
+		procd_set_param respawn 3600 5 5
+		procd_set_param stderr 1
+		procd_close_instance
+	fi
+}
+
+service_running() {
+	procd_running lynxdns "${1:-instance1}"
+}
+
+stop_service() {
+	[ ! -f "$DNS_ACCESS" ] || /bin/sh "$DNS_ACCESS" pause
 }
 
 service_triggers() {

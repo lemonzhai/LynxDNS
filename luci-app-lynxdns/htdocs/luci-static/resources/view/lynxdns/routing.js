@@ -4,7 +4,7 @@
 'require ui';
 
 var apiBase;
-var geositeRemoteList, geositeDomesticList, geositeAdFilterList, geoipRemoteList;
+var geositeRemoteList, geositeDomesticList, geoipRemoteList;
 
 function apiCall(method, path, data) {
 	return app.request(apiBase, method, path, data);
@@ -14,13 +14,6 @@ function apiGet(p) { return apiCall('GET', p, null); }
 function apiPatch(p, d) { return apiCall('PATCH', p, d); }
 
 function showToast(msg) { app.toast(msg); }
-
-function fieldRow(label, content) {
-	return E('div', { 'class': 'cbi-value' }, [
-		E('label', { 'class': 'cbi-value-title' }, label),
-		E('div', { 'class': 'cbi-value-field' }, (typeof content === 'string') ? [E('span', {}, content)] : [content])
-	]);
-}
 
 function createTagList(items, suggestions, placeholder) {
 	var container = E('div', { 'class': 'routing-list-container', 'style': 'margin-bottom:5px' });
@@ -129,20 +122,6 @@ return view.extend({
 		]));
 		m.appendChild(geositeDomesticSection);
 
-		geositeAdFilterList = createTagList(
-			geosite.ad_filter || ['category-ads-all'],
-			['category-ads-all', 'category-ads', 'gfw', 'adguard-dns-filter'],
-			'例如 category-ads-all'
-		);
-		var geositeAdFilterSection = E('fieldset', { 'class': 'cbi-section' }, [
-			E('legend', {}, 'GeoSite - 广告拦截')
-		]);
-		geositeAdFilterSection.appendChild(E('div', { 'class': 'cbi-value' }, [
-			E('label', { 'class': 'cbi-value-title' }, '分类列表'),
-			E('div', { 'class': 'cbi-value-field' }, [geositeAdFilterList])
-		]));
-		m.appendChild(geositeAdFilterSection);
-
 		geoipRemoteList = createTagList(
 			geoip.remote || ['!cn'],
 			['!cn', 'us', 'jp', 'kr', 'de', 'gb', 'sg', 'hk', 'tw'],
@@ -168,8 +147,7 @@ return view.extend({
 			routing: {
 				geosite: {
 					remote: geositeRemoteList.getValues(),
-					domestic: geositeDomesticList.getValues(),
-					ad_filter: geositeAdFilterList.getValues()
+					domestic: geositeDomesticList.getValues()
 				},
 				geoip: {
 					remote: geoipRemoteList.getValues()

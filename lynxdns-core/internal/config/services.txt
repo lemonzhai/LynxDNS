@@ -1,0 +1,155 @@
+# ID | service name | space-separated DNS suffixes. = means exact, ! excludes a suffix.
+[ai]
+chatgpt|ChatGPT|chatgpt.com chat.openai.com oaistatic.com oaiusercontent.com
+claude|Claude|claude.ai anthropic.com claude.com
+copilot|Microsoft Copilot|copilot.microsoft.com copilot.cloud.microsoft copilot.live.com
+deepseek|DeepSeek|deepseek.com deepseek.cn
+dola|Dola|dola.com ciciai.com
+gemini|Gemini|gemini.google.com bard.google.com gemini.google generativelanguage.googleapis.com
+grok|Grok|grok.com grok.x.com x.ai
+manus|Manus|manus.im manus.ai
+meta_ai|Meta AI|meta.ai metaai.com
+perplexity|Perplexity|perplexity.ai pplx.ai
+questionai|Question AI|questionai.com questionai.ai
+qwen|Qwen|qwen.ai qwenlm.ai tongyi.aliyun.com
+[cdn]
+cloudflare|Cloudflare|cloudflare.com cloudflare.net cloudflareinsights.com cloudflarestream.com cloudflareworkers.com workers.dev pages.dev trycloudflare.com
+[dating]
+grindr|Grindr|grindr.com grindr.mobi
+plenty_of_fish|Plenty of Fish|pof.com plentyoffish.com
+tinder|Tinder|tinder.com gotinder.com tinderapp.com
+wizz|Wizz|wizzapp.com getwizz.io
+[gambling]
+betano|Betano|betano.com betano.pt betano.bet.br betano.de betano.ro
+betfair|Betfair|betfair.com betfair.es betfair.it betfair.net
+betway|Betway|betway.com betway.co.za betway.ca betway.es
+blaze|Blaze|blaze.bet blaze.com
+fdj_united|FDJ United|fdjunited.com fdj.fr unibet.com unibet.fr
+[gaming]
+activision_blizzard|Activision Blizzard|activisionblizzard.com activision.com callofduty.com
+battle_net|Battle.net|battle.net battlenet.com battlenet.com.cn battle.net.cn
+blizzard_entertainment|Blizzard Entertainment|blizzard.com blizzard.cn blzstatic.cn blz-contentstack.com blzstatic.com worldofwarcraft.com
+electronic_arts|Electronic Arts|ea.com easports.com eaassets-a.akamaihd.net
+epic_games|Epic Games|epicgames.com epicgames.dev epicgamescdn.com fortnite.com unrealengine.com
+gog|GOG|gog.com gog-statics.com gogcdn.net
+io_interactive|IO Interactive|ioi.dk hitman.com
+leagueoflegends|League of Legends|leagueoflegends.com lolesports.com lol.qq.com leagueoflegends.co.kr
+minecraft|Minecraft|minecraft.net minecraftservices.com minecraftpe.net mojang.com minecraft.wiki
+nintendo|Nintendo|nintendo.net nintendo.com nintendo.co.jp nintendo-europe.com nintendo.cn nintendowifi.net
+origin|Origin|origin.com eaaccess.com
+playstation|PlayStation|playstation.com playstation.net sonyentertainmentnetwork.com psnprofiles.com
+riot_games|Riot Games|riotgames.com riotcdn.net riotgames.net riotstatic.net
+roblox|Roblox|roblox.com rbxcdn.com robloxapis.com rbx.com roblox.cn
+rockstar_games|Rockstar Games|rockstargames.com rsg.sc rockstarcdn.com
+shell_shockers|Shell Shockers|shellshock.io shellshockers.io
+steam|Steam|steampowered.com steamcommunity.com steamstatic.com steamusercontent.com steamcontent.com steamcdn-a.akamaihd.net steamgames.com steam-chat.com steamserver.net steamchina.com steam.tv
+ubisoft|Ubisoft|ubisoft.com ubi.com ubisoftconnect.com ubisoft.org
+valorant|Valorant|playvalorant.com valorant.com valorant.qq.com
+wargaming|Wargaming|wargaming.net worldoftanks.com worldofwarships.com wotblitz.com
+warnerbrosgames|Warner Bros. Games|warnerbrosgames.com wbgames.com
+xboxlive|Xbox|xbox.com xboxlive.com xboxservices.com xbox.net gamepass.com xboxab.com xboxdesignlab.xbox.com
+[hosting]
+box|Box|box.com box.net boxcdn.net boxcloud.com
+dropbox|Dropbox|dropbox.com dropboxapi.com dropboxstatic.com dropboxusercontent.com dropbox-dns.com db.tt
+flickr|Flickr|flickr.com staticflickr.com flic.kr
+imgur|Imgur|imgur.com imgur.io
+[messenger]
+kakaotalk|KakaoTalk|kakao.com kakaocdn.net kakao.co.kr
+kik|Kik|kik.com kik.me
+max|MAX|max.ru
+microsoft_teams|Microsoft Teams|teams.microsoft.com teams.live.com teams.cloud.microsoft teams.cdn.office.net teams.microsoft.us
+olvid|Olvid|olvid.io
+signal|Signal|signal.org signal.art signal.me signal.group signal.link whispersystems.org
+skype|Skype|skype.com skype.net skypeassets.com skypeforbusiness.com
+slack|Slack|slack.com slack-edge.com slack-imgs.com slack-files.com slackb.com slack-msgs.com slack-redir.net
+telegram|Telegram|telegram.org telegram.me t.me telegram.dog telegram-cdn.org telegra.ph telesco.pe tdesktop.com telegram.space
+viber|Viber|viber.com viber.me
+wechat|WeChat|wechat.com weixin.qq.com wx.qq.com wechatapp.com weixin.com weixinbridge.com weixin110.qq.com wxapp.tc.qq.com
+whatsapp|WhatsApp|whatsapp.com whatsapp.net wa.me wa.link
+[privacy]
+icloud_private_relay|iCloud Private Relay|=mask.icloud.com =mask-h2.icloud.com =mask-canary.icloud.com
+privacy|Privacy|privacy.com.br
+proton|Proton|proton.me protonmail.com protonvpn.com protonvpn.net protonmail.ch proton.ch
+[shopping]
+aliexpress|AliExpress|aliexpress.com aliexpress.ru aliexpress.us aliexpress.es aliexpress.co.kr
+amazon|Amazon|amazon.com amazon.de amazon.co.uk amazon.co.jp amazon.ca amazon.it amazon.fr amazon.es amazon.in amazon.com.br amazon.com.au amazon.com.mx amazon.cn amazon.sg amazon.nl amzn.to media-amazon.com amazon-adsystem.com amazonimages.com !music.amazon.com !video.amazon.com
+coolapk|Coolapk|coolapk.com coolapkmarket.com
+ebay|eBay|ebay.com ebay.de ebay.co.uk ebay.com.au ebay.ca ebay.fr ebay.it ebay.es ebayimg.com ebaystatic.com
+lazada|Lazada|lazada.sg lazada.com lazada.com.my lazada.co.th lazada.vn lazada.co.id lazada.com.ph
+mercado_libre|Mercado Libre|mercadolibre.com mercadolibre.com.ar mercadolibre.com.mx mercadolivre.com.br mlstatic.com
+shein|SHEIN|shein.com shein.co.uk shein.de ltwebstatic.com
+shopee|Shopee|shopee.com shopee.sg shopee.com.my shopee.co.th shopee.vn shopee.co.id shopee.ph shopee.tw shopee.com.br susercontent.com
+temu|Temu|temu.com temu.to temuapp.com
+xiaohongshu|Xiaohongshu|xiaohongshu.com xhslink.com xhscdn.com rednote.com
+[social_network]
+4chan|4chan|4chan.org 4channel.org 4cdn.org
+500px|500px|500px.com 500px.org
+9gag|9GAG|9gag.com 9cache.com
+amino|Amino|aminoapps.com narvii.com
+bluesky|Bluesky|bsky.app bsky.social bsky.network bsky.team
+clubhouse|Clubhouse|clubhouse.com joinclubhouse.com clubhouseapi.com
+discord|Discord|discord.com discord.gg discordapp.com discordapp.net discord.media discordcdn.com discord.gift discord.new discordstatus.com
+douban|Douban|douban.com doubanio.com douban.fm
+facebook|Facebook|facebook.com facebook.net fbcdn.net fb.com fb.me fbsbx.com facebookcorewwwi.onion facebook-dns.com messenger.com m.me fb.watch !instagram.fbsbx.com
+instagram|Instagram|instagram.com cdninstagram.com instagr.am threads.net threads.com
+kook|KOOK|kookapp.cn kaiheila.cn kookmarket.cn
+line|LINE|line.me line-apps.com line-scdn.net line.naver.jp linecorp.com
+linkedin|LinkedIn|linkedin.com licdn.com lnkd.in
+mail_ru|Mail.ru|mail.ru mycdn.me
+mastodon|Mastodon|mastodon.social mastodon.online joinmastodon.org mastodon.cloud mstdn.social fosstodon.org
+odysee|Odysee|odysee.com lbry.tv lbry.com
+ok|OK|ok.ru odnoklassniki.ru okcdn.ru
+onlyfans|OnlyFans|onlyfans.com onlyfans.co
+pinterest|Pinterest|pinterest.com pinimg.com pin.it pinterest.co.uk pinterest.de pinterest.fr pinterest.jp pinterest.ca
+reddit|Reddit|reddit.com redd.it redditmedia.com redditstatic.com redditinc.com redditspace.com
+snapchat|Snapchat|snapchat.com sc-cdn.net snap.com snapkit.com snapchat.net snapads.com
+tiktok|TikTok|tiktok.com tiktokcdn.com tiktokv.com tiktokcdn-us.com tiktokglobalshop.com musical.ly tiktokapis.com tiktokcdn-eu.com tiktokshop.com
+tumblr|Tumblr|tumblr.com tumblr.co
+twitter|X / Twitter|x.com twitter.com t.co twimg.com twttr.com twitterinc.com pscp.tv
+vk|VK|vk.com vk.ru vk.me vkuseraudio.net vkuser.net vk-cdn.net vkvideo.ru userapi.com
+zhihu|Zhihu|zhihu.com zhimg.com
+[software]
+nvidia|NVIDIA|nvidia.com nvidia.cn geforce.com geforcenow.com
+playstore|Google Play|play.google.com play.googleapis.com android.clients.google.com gvt1.com
+[streaming]
+amazon_streaming|Amazon Prime Video|primevideo.com aiv-cdn.net aiv-delivery.net amazonvideo.com video.amazon.com
+apple_streaming|Apple TV & Music|tv.apple.com music.apple.com tv.apple.com.edgekey.net play.itunes.apple.com
+bigo_live|Bigo Live|bigo.tv bigocdn.com
+bilibili|Bilibili|bilibili.com bilibili.tv bilivideo.com bilivideo.cn biliapi.net biliapi.com biligame.com hdslb.com b23.tv acgvideo.com
+canais_globo|Canais Globo|canaisglobo.globo.com canaisglobosat.globo.com
+claro|Claro|claro.com.br clarovideo.com clarotvmais.com.br
+crunchyroll|Crunchyroll|crunchyroll.com vrv.co
+dailymotion|Dailymotion|dailymotion.com dmcdn.net dai.ly
+deezer|Deezer|deezer.com dzcdn.net
+directvgo|DirecTV Go|directvgo.com dgo.tv
+discoveryplus|Discovery+|discoveryplus.com discoveryplus.in
+disneyplus|Disney+|disneyplus.com disney-plus.net dssott.com disneyplus.disney.go.com bamgrid.com
+espn|ESPN|espn.com espncricinfo.com espncdn.com
+fifa|FIFA|fifa.com fifa.gg
+globoplay|Globoplay|globoplay.globo.com globoplay.com glbimg.com
+hbomax|HBO Max|hbomax.com max.com hbomaxcdn.com hbo.com
+hulu|Hulu|hulu.com huluim.com hulu.jp
+iheartradio|iHeartRadio|iheart.com iheartradio.com
+iqiyi|iQIYI|iqiyi.com iq.com qiyi.com qiyipic.com qy.net
+lionsgateplus|Lionsgate+|lionsgateplus.com starz.com
+looke|Looke|looke.com.br
+nebula|Nebula|nebula.tv nebula.app
+netflix|Netflix|netflix.com nflxvideo.net nflxso.net nflximg.net nflximg.com nflxext.com netflix.net nflxsearch.net nflxfast.com
+paramountplus|Paramount+|paramountplus.com paramountplus.net cbsivideo.com
+peacock_tv|Peacock|peacocktv.com peacock.com
+plex|Plex|plex.tv plexapp.com plex.direct
+pluto_tv|Pluto TV|pluto.tv plutotv.net
+qq|QQ|qq.com qqvideo.tc.qq.com !weixin.qq.com !wx.qq.com !weixin110.qq.com !wxapp.tc.qq.com
+rakuten_viki|Rakuten Viki|viki.com viki.io
+samsung_tv_plus|Samsung TV Plus|samsungtvplus.com samsungtvplus.samsungcloud.tv
+soundcloud|SoundCloud|soundcloud.com sndcdn.com soundcloud.app.goo.gl
+spotify|Spotify|spotify.com spotifycdn.com scdn.co spotifycdn.net spotify.net spoti.fi
+spotify_video|Spotify Video|video-ak.cdn.spotify.com video-fa.cdn.spotify.com video-akpcw.spotifycdn.com.edgesuite.net
+tidal|TIDAL|tidal.com tidalhifi.com
+twitch|Twitch|twitch.tv ttvnw.net jtvnw.net twitchcdn.net ext-twitch.tv twitchsvc.net
+vimeo|Vimeo|vimeo.com vimeocdn.com vimeoott.com
+vivo_play|Vivo Play|vivotv.com.br vivoplay.com.br
+voot|Voot|voot.com vootkids.com
+weibo|Weibo|weibo.com weibo.cn sinaimg.cn weibo.com.cn
+youtube|YouTube|youtube.com youtu.be youtube-nocookie.com googlevideo.com ytimg.com youtube.googleapis.com youtubei.googleapis.com youtubeeducation.com youtubekids.com youtube.co.uk youtube.de youtube.fr youtube.ca youtube.jp
+yy|YY|yy.com yystatic.com

@@ -1,3 +1,4 @@
+import {t} from '../locale';
 import {EllipsisVertical,LogOut,UserRound} from 'lucide-react';
 import {Avatar,AvatarFallback} from './ui/avatar';
 import {DropdownMenu,DropdownMenuContent,DropdownMenuItem,DropdownMenuLabel,DropdownMenuSeparator,DropdownMenuTrigger} from './ui/dropdown-menu';
@@ -17,12 +18,12 @@ export function SidebarAccount({observer,pending,logout}:{observer:boolean;pendi
  const {isMobile,setOpenMobile}=useSidebar();
  // The console session recognizes two fixed accounts, identified by the server's observer flag.
  const name=observer?'observer':'root';
- const role=observer?'观察员 · 只读':'管理员';
+ const role=observer?t("观察员 · 只读"):t("管理员");
  return <SidebarMenu>
   <SidebarMenuItem>
    <DropdownMenu>
     <DropdownMenuTrigger asChild>
-     <SidebarMenuButton type="button" size="lg" aria-label={`账号菜单：${name}`} disabled={pending}>
+     <SidebarMenuButton type="button" size="lg" aria-label={t("账号菜单：{0}", name)} disabled={pending}>
       <AccountInfo name={name} role={role} hideLabel/>
       <EllipsisVertical aria-hidden="true" className="ml-auto group-data-[collapsible=icon]:hidden"/>
      </SidebarMenuButton>
@@ -32,7 +33,7 @@ export function SidebarAccount({observer,pending,logout}:{observer:boolean;pendi
       <div className="flex items-center gap-2 px-1 py-1.5"><AccountInfo name={name} role={role}/></div>
      </DropdownMenuLabel>
      <DropdownMenuSeparator/>
-     <DropdownMenuItem onSelect={()=>{if(isMobile)setOpenMobile(false);logout()}}><LogOut aria-hidden="true"/>退出登录</DropdownMenuItem>
+     <DropdownMenuItem onSelect={()=>{if(isMobile)setOpenMobile(false);logout()}}><LogOut aria-hidden="true"/>{t("退出登录")}</DropdownMenuItem>
     </DropdownMenuContent>
    </DropdownMenu>
   </SidebarMenuItem>

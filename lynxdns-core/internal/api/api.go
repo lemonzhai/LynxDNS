@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"strconv"
@@ -159,6 +160,8 @@ func (s *Server) setupRouter() {
 
 	r.Get("/api/v1/rules", s.handleGetRules)
 	r.Post("/api/v1/rules", s.handleAddRule)
+	r.Get("/api/v1/rules/export", s.handleExportRules)
+	r.Post("/api/v1/rules/import", s.handleImportRules)
 	r.Put("/api/v1/rules/{id}", s.handleUpdateRule)
 	r.Delete("/api/v1/rules/{id}", s.handleDeleteRule)
 	r.Post("/api/v1/rules/order", s.handleReorderRules)
@@ -426,8 +429,12 @@ func (s *Server) handleClearCache(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Domain string `json:"domain"`
-		Type   string `json:"type"`
+		Domain   string `json:"domain"`
+		Type     string `json:"type"`
+		Trace    bool   `json:"trace"`
+		ClientIP string `json:"client_ip"`
+		ClientID string `json:"client_id"`
+		DNSLabel string `json:"dns_label"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
@@ -438,14 +445,31 @@ func (s *Server) handleLookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "domain is required")
 		return
 	}
+	req.ClientIP = strings.TrimSpace(req.ClientIP)
+	if req.ClientIP != "" {
+		addr, err := netip.ParseAddr(req.ClientIP)
+		if err != nil || addr.Zone() != "" {
+			writeError(w, http.StatusBadRequest, "invalid diagnostic client IP")
+			return
+		}
+		req.ClientIP = addr.Unmap().String()
+	}
 
+	if req.DNSLabel != "" && !config.ValidDNSLabel(req.DNSLabel) {
+		writeError(w, 400, "invalid DNS label")
+		return
+	}
+	if req.ClientID != "" && !config.ValidClientID(req.ClientID) {
+		writeError(w, http.StatusBadRequest, "invalid diagnostic client ID")
+		return
+	}
 	qtype := dnsStringToType(req.Type)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	ql, err := s.resolver.Lookup(ctx, req.Domain, qtype)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	ql, err := s.resolver.LookupWithOptions(ctx, req.Domain, qtype, resolver.LookupOptions{DNSLabel: req.DNSLabel, ClientIP: req.ClientIP, ClientID: req.ClientID, Trace: req.Trace})
+	if err != nil && !req.Trace {
+		writeError(w, http.StatusInternalServerError, "diagnostic upstream query failed")
 		return
 	}
 
@@ -482,13 +506,16 @@ func (s *Server) handleGetRules(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type ruleRequest struct {
+	Type    xrules.RuleType  `json:"type"`
+	Domain  string           `json:"domain"`
+	Target  string           `json:"target"`
+	Enabled *bool            `json:"enabled"`
+	TTL     xrules.TTLUpdate `json:"ttl"`
+}
+
 func (s *Server) handleAddRule(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Type    string `json:"type"`
-		Domain  string `json:"domain"`
-		Target  string `json:"target"`
-		Enabled *bool  `json:"enabled"`
-	}
+	var req ruleRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
@@ -501,7 +528,7 @@ func (s *Server) handleAddRule(w http.ResponseWriter, r *http.Request) {
 
 	existingRules := s.ruleEngine.List("", false)
 	for _, existing := range existingRules {
-		if existing.Domain == req.Domain && existing.Type == xrules.RuleType(req.Type) {
+		if existing.Domain == req.Domain && existing.Type == req.Type {
 			writeJSON(w, http.StatusConflict, APIResponse{
 				Code:    409,
 				Message: "rule already exists: " + req.Domain,
@@ -516,7 +543,7 @@ func (s *Server) handleAddRule(w http.ResponseWriter, r *http.Request) {
 		enabled = *req.Enabled
 	}
 
-	rule, err := s.ruleEngine.Add(xrules.RuleType(req.Type), req.Domain, req.Target, enabled)
+	rule, err := s.ruleEngine.AddWithTTL(req.Type, req.Domain, req.Target, enabled, req.TTL.Value)
 	if err != nil {
 		if errors.Is(err, xrules.ErrDuplicate) {
 			writeError(w, 409, err.Error())
@@ -536,18 +563,13 @@ func (s *Server) handleAddRule(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpdateRule(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	var req struct {
-		Type    string `json:"type"`
-		Domain  string `json:"domain"`
-		Target  string `json:"target"`
-		Enabled *bool  `json:"enabled"`
-	}
+	var req ruleRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
 
-	rule, err := s.ruleEngine.Update(id, xrules.RuleType(req.Type), req.Domain, req.Target, req.Enabled)
+	rule, err := s.ruleEngine.UpdateWithTTL(id, req.Type, req.Domain, req.Target, req.Enabled, req.TTL)
 	if err != nil {
 		status := 400
 		if _, ok := s.ruleEngine.Get(id); !ok {
@@ -615,7 +637,7 @@ func (s *Server) handleGeoUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Target != "geosite" && req.Target != "geoip" && req.Target != "ad_filter" && req.Target != "all" {
+	if req.Target != "geosite" && req.Target != "geoip" && req.Target != "ad_filter" && req.Target != "geo" && req.Target != "all" {
 		writeError(w, http.StatusBadRequest, "target is required")
 		return
 	}
@@ -797,6 +819,10 @@ func dnsStringToType(s string) uint16 {
 		return dns.TypeAAAA
 	case "CNAME":
 		return dns.TypeCNAME
+	case "HTTPS":
+		return dns.TypeHTTPS
+	case "SVCB":
+		return dns.TypeSVCB
 	case "MX":
 		return dns.TypeMX
 	case "TXT":

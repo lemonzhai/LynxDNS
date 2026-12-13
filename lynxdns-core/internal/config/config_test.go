@@ -1,8 +1,12 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestConfigRoundTrip(t *testing.T) {
@@ -10,6 +14,9 @@ func TestConfigRoundTrip(t *testing.T) {
 	m := NewManager(p)
 	if err := m.Load(); err != nil {
 		t.Fatal(err)
+	}
+	if len(m.Get().Routing.Geosite.AdFilter) != 0 {
+		t.Fatal("new configuration must start without GeoSite ad categories")
 	}
 	secret := m.Get().API.Secret
 	if len(secret) != 64 {
@@ -32,6 +39,46 @@ func TestConfigRoundTrip(t *testing.T) {
 	cp.DNS.Domestic[0] = "changed"
 	if n.Get().DNS.Domestic[0] == "changed" {
 		t.Fatal("snapshot shares DNS slice")
+	}
+}
+
+func TestUpgradeRemovesRetiredGeoSiteAdCategories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	oldConfig := []byte(`routing:
+  geosite:
+    domestic: [cn, apple-cn]
+    remote: [google]
+    ad_filter: [category-ads-all]
+geo:
+  ad_filter_url: https://example.test/filter.txt
+  ad_filter_enabled: true
+`)
+	if err := os.WriteFile(path, oldConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(path)
+	if err := manager.Load(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := manager.Get()
+	if got := cfg.Routing.Geosite; len(got.AdFilter) != 0 || !slices.Equal(got.Domestic, []string{"cn", "apple-cn"}) ||
+		!slices.Equal(got.Remote, []string{"google"}) || !cfg.BuiltinAdFilterEnabled() {
+		t.Fatalf("upgrade changed active routing or list settings: %+v %+v", got, cfg.Geo)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Routing struct {
+			Geosite map[string]yaml.Node `yaml:"geosite"`
+		} `yaml:"routing"`
+	}
+	if err := yaml.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := saved.Routing.Geosite["ad_filter"]; exists {
+		t.Fatal("saved YAML still contains the retired GeoSite ad setting")
 	}
 }
 

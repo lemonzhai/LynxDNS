@@ -60,7 +60,7 @@ function AlertDialogContent({
         data-size={size}
         data-side="right"
         className={cn(
-          "group/alert-dialog-content fixed inset-y-0 right-0 z-50 flex h-full flex-col overflow-y-auto overscroll-contain border-l bg-background shadow-lg data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=open]:duration-500",
+          "console-sheet group/alert-dialog-content fixed top-0 right-0 z-50 flex h-dvh flex-col overflow-y-auto overscroll-contain border-l bg-background shadow-lg data-[state=closed]:animate-out data-[state=closed]:slide-out-to-right data-[state=closed]:duration-300 data-[state=open]:animate-in data-[state=open]:slide-in-from-right data-[state=open]:duration-500",
           drawerPanelWidth,
           size === "sm" && "sm:max-w-sm",
           className
@@ -79,7 +79,7 @@ function AlertDialogHeader({
     <div
       data-slot="alert-dialog-header"
       className={cn(
-        "flex flex-col gap-3 p-4 text-start sm:px-6",
+        "flex flex-col gap-3 p-4 text-start wrap-anywhere sm:px-6",
         className
       )}
       {...props}
@@ -95,7 +95,7 @@ function AlertDialogFooter({
     <div
       data-slot="alert-dialog-footer"
       className={cn(
-        "mt-auto flex shrink-0 flex-wrap justify-end gap-2 border-t p-4 sm:px-6",
+        "mt-auto flex shrink-0 flex-wrap justify-end gap-2 border-t p-4 sm:px-6 phone:[&>button]:flex-1",
         className
       )}
       {...props}

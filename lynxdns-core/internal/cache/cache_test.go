@@ -43,7 +43,8 @@ func TestCacheExpiry(t *testing.T) {
 	for _, lazy := range []bool{false, true} {
 		c := New(2, lazy)
 		c.Set("example.test", dns.TypeA, answer(), "")
-		c.entries[key("example.test", dns.TypeA)].Value.(*CacheEntry).ExpireAt = time.Now().Add(-time.Second)
+		k := NewKey("example.test", "", dns.TypeA, 0)
+		c.state.Load().shard(k).entries[k].Value.(*CacheEntry).ExpireAt = time.Now().Add(-time.Second)
 		_, ok := c.Get("example.test", dns.TypeA)
 		if ok != lazy {
 			t.Fatalf("lazy=%v hit=%v", lazy, ok)

@@ -73,6 +73,7 @@ return view.extend({
   var d = result.data, cfg = d.settings;
   var actions = [], fields = [], pending = false, fetching = false;
   var save, listenNote, passwordNote, initialNote, root, previousRunning;
+  var modeSelect, accessStatus;
   var watch = 0, retryTimer, serviceMessage = '';
   var progress = { start: _('正在启动服务…'), stop: _('正在停止服务…'), restart: _('正在重启服务…') };
 
@@ -246,6 +247,13 @@ return view.extend({
    if (listenNote) listenNote.hidden = !d.running;
    passwordNote.hidden = !d.running;
    initialNote.hidden = !cfg || cfg.console_password_state !== 'initial';
+   if (modeSelect) {
+    modeSelect.disabled = pending;
+    var access = d.dns_access;
+    accessStatus.textContent = access.error || (access.mode !== 'off' && access.active !== access.mode
+     ? _('已保存，等待 LynxDNS 和接入规则就绪。') : '');
+    accessStatus.hidden = !accessStatus.textContent;
+   }
   }
 
   if (cfg) {
@@ -270,6 +278,33 @@ return view.extend({
    nodes.push(section(_('监听设置'), form));
   } else if (d.settings_error) {
    nodes.push(E('p', { 'class': 'alert-message error', 'role': 'alert' }, d.settings_error));
+  }
+
+  if (d.dns_access) {
+   var modes = [
+    ['off', _('关闭（默认）'), _('使用路由器现有的 DNS 接入方式。')],
+    ['dnsmasq', _('作为 dnsmasq 的上游'), _('由 dnsmasq 接收请求并处理内网域名，其余查询转给 LynxDNS。')],
+    ['redirect', _('重定向 LAN 的 53 端口'), _('将经过路由器的 LAN UDP 和 TCP 53 端口请求直接交给 LynxDNS。')]
+   ];
+   modeSelect = E('select', { 'class': 'cbi-input-select', 'aria-describedby': 'lynxdns-dns-access-hint' },
+    modes.map(function (mode) { return E('option', { 'value': mode[0] }, mode[1]); }));
+   modeSelect.value = d.dns_access.mode || 'off';
+   if (!modeSelect.value) modeSelect.value = 'off';
+   var accessHint = E('p', { 'id': 'lynxdns-dns-access-hint', 'class': 'lynxdns-platform-note' });
+   function updateAccessHint() { accessHint.textContent = modes[modeSelect.selectedIndex][2]; }
+   modeSelect.addEventListener('change', updateAccessHint);
+   updateAccessHint();
+   accessStatus = E('p', { 'class': 'lynxdns-platform-note', 'role': 'status' });
+   var accessSave = button(_('应用 DNS 接入方式'), 'apply', 'submit');
+   var accessForm = E('form', { 'class': 'lynxdns-platform-form' }, [
+    E('label', { 'class': 'lynxdns-platform-field' }, [E('span', {}, _('接入方式')), modeSelect]),
+    accessHint, accessStatus, footer(accessSave)
+   ]);
+   accessForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    act(accessSave, 'dns_access', { mode: modeSelect.value }, true);
+   });
+   nodes.push(section(_('DNS 接入方式'), accessForm));
   }
 
   var password = E('input', {

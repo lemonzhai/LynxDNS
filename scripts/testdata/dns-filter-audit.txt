@@ -1,0 +1,5 @@
+! Version: lynxdns-baseline-1
+||blocked.fixture.test^
+@@||keep.blocked.fixture.test^
+||192.0.2.173^
+||2001:db8:2::173^

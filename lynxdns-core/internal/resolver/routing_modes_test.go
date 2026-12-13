@@ -1,6 +1,7 @@
 package resolver
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func TestRoutingModesWithGeoSite(t *testing.T) {
 		}
 		return m
 	}
-	const domesticData = "# routing guide fixture\n@lab-domestic\n.overlap.example.com\n"
+	const domesticData = "# routing guide fixture\n@lab-domestic\n.overlap.example.com\n.domestic-only.example.com\n"
 	fullGeo := newGeoSite(t, domesticData+"@lab-remote\n.overlap.example.com\n.remote-only.example.com\n")
 	partialGeo := newGeoSite(t, domesticData)
 
@@ -83,12 +84,16 @@ func TestRoutingModesWithGeoSite(t *testing.T) {
 		{"loose_overlap", "loose", "overlap.example.com.", "domestic", fullGeo, ActionDomestic, "geosite:matched"},
 		{"loose_unmatched", "loose", "unmatched.example.com.", "domestic", fullGeo, ActionDefault, "default_policy"},
 		{"loose_remote_only", "loose", "remote-only.example.com.", "remote", fullGeo, ActionRemote, "geosite:matched"},
+		{"loose_domestic_only", "loose", "domestic-only.example.com.", "domestic", fullGeo, ActionDomestic, "geosite:matched"},
 		{"standard_overlap", "standard", "overlap.example.com.", "remote", fullGeo, ActionRemote, "geosite:matched"},
 		{"standard_unmatched", "standard", "unmatched.example.com.", "remote", fullGeo, ActionDefault, "leak_protection:standard"},
 		{"standard_remote_only", "standard", "remote-only.example.com.", "remote", fullGeo, ActionRemote, "geosite:matched"},
+		{"standard_domestic_only", "standard", "domestic-only.example.com.", "domestic", fullGeo, ActionDomestic, "geosite:matched"},
 		{"strict_overlap", "strict", "overlap.example.com.", "remote", fullGeo, ActionRemote, "geosite:matched"},
 		{"strict_unmatched", "strict", "unmatched.example.com.", "none", fullGeo, ActionLeakBlock, "leak_protection:strict"},
 		{"strict_remote_only", "strict", "remote-only.example.com.", "remote", fullGeo, ActionRemote, "geosite:matched"},
+		{"strict_domestic_only", "strict", "domestic-only.example.com.", "domestic", fullGeo, ActionDomestic, "geosite:matched"},
+		{"strict_local", "strict", "printer.lan.", "domestic", fullGeo, ActionDefault, "default_policy"},
 		{"standard_missing_category", "standard", "unmatched.example.com.", "domestic", partialGeo, ActionDefault, "default_policy"},
 		{"strict_missing_category", "strict", "unmatched.example.com.", "domestic", partialGeo, ActionDefault, "default_policy"},
 	} {
@@ -98,7 +103,6 @@ func TestRoutingModesWithGeoSite(t *testing.T) {
 			cfg.DNS.Default = "domestic"
 			cfg.DNS.Bootstrap = nil
 			cfg.Advanced.Cache.Enabled = false
-			cfg.Advanced.AdFilter.Enabled = false
 			cfg.Advanced.LeakProtection.Enabled = true
 			cfg.Advanced.LeakProtection.Mode = tt.mode
 			cfg.Routing.Geosite.Domestic = []string{"lab-domestic"}
@@ -146,6 +150,19 @@ func TestRoutingModesWithGeoSite(t *testing.T) {
 					t.Fatalf("wrong A record: %v", reply.Answer[0])
 				}
 				answer = rr.A.String()
+			}
+			lookup, err := r.Lookup(context.Background(), tt.domain, dns.TypeA)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if lookup.Action != tt.wantAction || lookup.Rcode != dns.RcodeToString[reply.Rcode] || len(lookup.Answers) != len(reply.Answer) {
+				t.Fatalf("lookup and live response disagree: lookup=%+v reply=%v", lookup, reply)
+			}
+			if actualGroup != "none" && (lookup.ServerUsed != logs[0].ServerUsed || lookup.Answers[0].Data != answer) {
+				t.Fatalf("lookup chose a different upstream: %+v", lookup)
+			}
+			if r.GetStats().TotalQueries != 1 || len(r.GetRecentQueries(0)) != 1 {
+				t.Fatal("diagnostic lookup changed the live query statistics or history")
 			}
 			t.Logf("mode=%s domain=%s upstream=%s status=%s answer=%s matches=%s udp_requests=%d", tt.mode, tt.domain, actualGroup, dns.RcodeToString[reply.Rcode], answer, logs[0].MatchedRule, d+rem)
 		})

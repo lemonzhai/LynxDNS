@@ -78,7 +78,8 @@ def main():
         run([npm, 'ls', '--all', '--json'], cwd=ROOT/'web', stdout=report)
     package_name = f'lynxdns_{opts.version}_all_luci.run' if opts.arch == 'all' else f'lynxdns_{opts.arch}.run'
     package = output/package_name
-    run([sys.executable, str(ROOT/'scripts/build-openwrt-installer.py'), *binaries, '--output', str(package)], cwd=ROOT)
+    run([sys.executable, str(ROOT/'scripts/build-openwrt-installer.py'), *binaries,
+         '--panel-version', opts.version, '--output', str(package)], cwd=ROOT)
     assets = [package]
     if opts.arch == 'all':
         alias = output/'lynxdns_all_luci.run'

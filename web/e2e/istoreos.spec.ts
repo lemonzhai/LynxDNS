@@ -17,7 +17,8 @@ test('isolated iStoreOS browser: native service page jumps into the standalone d
  await page.getByLabel('密码',{exact:true}).fill(readFileSync(process.env.LYNX_LAB_WEB_PASSWORD!,'utf8').trim());
  await page.getByRole('button',{name:'登录',exact:true}).click();
  await expect(page.getByRole('heading',{name:'运行状态'})).toBeVisible();
- await page.getByLabel('主题').selectOption('dark');
+ await page.getByRole('button',{name:'主题',exact:true}).click();
+ await page.getByRole('menuitemradio',{name:'深色',exact:true}).click();
  await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
  await expect(page.getByRole('tablist',{name:'趋势指标'})).toBeVisible();
  await page.getByRole('tab',{name:'P95 延迟',exact:true}).click();

@@ -1,47 +1,34 @@
 package server
 
 import (
-	"github.com/miekg/dns"
+	"math/rand/v2"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 func startTestServer(t *testing.T) *DNSServer {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	// Windows may reserve a TCP-selected ephemeral port for UDP. Verify both.
-	var pc net.PacketConn
-	for attempt := 0; attempt < 100; attempt++ {
-		pc, err = net.ListenPacket("udp", ln.Addr().String())
-		if err == nil {
-			break
-		}
-		ln.Close()
-		ln, err = net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port = ln.Addr().(*net.TCPAddr).Port
-	}
-	if pc == nil {
-		ln.Close()
-		t.Fatal("could not reserve a port for both UDP and TCP")
-	}
-	pc.Close()
-	ln.Close()
-	s := New("127.0.0.1", port, func(m *dns.Msg, _ string, _ net.Addr) *dns.Msg {
+	handler := func(m *dns.Msg, _ string, _ net.Addr) *dns.Msg {
 		r := new(dns.Msg).SetReply(m)
 		rr, _ := dns.NewRR(m.Question[0].Name + " 60 IN A 192.0.2.5")
 		r.Answer = []dns.RR{rr}
 		return r
-	})
-	if err := s.Start(); err != nil {
-		t.Fatal(err)
+	}
+	// Probe with the actual server to avoid TCP-selected UDP exclusions on
+	// Windows and a close/rebind race on the chosen port.
+	var s *DNSServer
+	var err error
+	for range 32 {
+		s = New("127.0.0.1", 18000+rand.IntN(31000), handler)
+		if err = s.Start(); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatalf("could not start both DNS listeners: %v", err)
 	}
 	t.Cleanup(func() {
 		if s.IsRunning() {

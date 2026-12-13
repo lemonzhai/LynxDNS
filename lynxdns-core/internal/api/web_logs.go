@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lynxdns/lynxdns-core/internal/resolver"
 	"github.com/lynxdns/lynxdns-core/internal/storage"
 )
 
@@ -57,14 +58,20 @@ func tailLog(path string, cutoff time.Time) ([]logRow, error) {
 		if i < 2 || line[0] != '[' || len(line) < i+4 {
 			continue
 		}
-		stamp, err := time.ParseInLocation("2006-01-02 15:04:05", line[1:i], time.Local)
-		if err != nil || stamp.Before(cutoff) {
-			continue
-		}
 		level, msg, _ := strings.Cut(strings.TrimPrefix(line[i+1:], " "), " ")
 		switch level {
 		case "DEBUG", "INFO", "WARN", "ERROR":
 		default:
+			continue
+		}
+		if level == "INFO" && resolver.IsQueryLogMessage(msg) {
+			continue
+		}
+		stamp, err := time.Parse(time.RFC3339Nano, line[1:i])
+		if err != nil {
+			stamp, err = time.ParseInLocation("2006-01-02 15:04:05", line[1:i], time.Local)
+		}
+		if err != nil || stamp.Before(cutoff) {
 			continue
 		}
 		rows = append(rows, logRow{stamp, level, strings.ToValidUTF8(msg, "�")})

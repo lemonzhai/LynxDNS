@@ -271,8 +271,7 @@ GET /api/v1/config
     "routing": {
       "geosite": {
         "remote": ["geolocation-!cn", "google", "github", "gfw"],
-        "domestic": ["cn"],
-        "ad_filter": ["category-ads-all"]
+        "domestic": ["cn"]
       },
       "geoip": {
         "remote": ["!cn"]

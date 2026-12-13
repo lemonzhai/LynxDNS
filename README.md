@@ -2,16 +2,26 @@
 
 # 🐱 LynxDNS
 
-**给 OpenWrt / iStoreOS 用的开源 DNS 分流工具：国内、远程 DNS 分开配，三档决定怎么走，每条查询的结果都能查。**
+**给 OpenWrt / iStoreOS 用的开源 DNS 工具。按域名过滤广告，按规则选择国内或远程 DNS，在同一个控制台查看结果。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform: OpenWrt](https://img.shields.io/badge/Platform-OpenWrt-orange.svg)](https://openwrt.org)
 
-[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [iStoreOS 图文教程](https://lemonzhai.github.io/LynxDNS/guides/istoreos-dns/) · [三档实测](https://lemonzhai.github.io/LynxDNS/guides/dns-routing-modes/) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
+[下载安装包](https://github.com/lemonzhai/LynxDNS/releases) · [快速安装](#openwrt--istoreos-快速安装) · [过滤与迁移](docs/dns-protection.md) · [三档实测](https://lemonzhai.github.io/LynxDNS/guides/dns-routing-modes/) · [反馈问题](https://github.com/lemonzhai/LynxDNS/issues)
 
 </div>
 
 > **先试，再接管全网。** 安装默认不改 DHCP 或防火墙，也不会替换系统 DNS。启动服务后，可先向路由器的 `5334` 端口发几条测试查询，在控制台确认分流结果，再决定是否让全网使用。
+
+## DNS 广告过滤怎么用
+
+1. **更新清单。** 进入「DNS 过滤 → DNS 黑名单」，检查内置清单或点击「添加清单」。点「立即更新」，确认状态为「已生效」且规则数大于零。黑名单和白名单可以各订阅多份，更新周期与 GeoSite、GeoIP 分开设置。
+2. **处理误拦。** 在「运行日志 → 查询测试」勾选「显示本次诊断追踪」，查看命中规则和上游。临时排查可以限时暂停过滤。确认误拦后，在「自定义规则」为具体域名添加「放行」。
+3. **核对接入。** 在设备上发出一次查询，再到「运行日志 → 查询记录」核对域名、来源和动作。控制台的查询测试只反映当前配置下的处理结果。
+
+支持纯域名、Hosts 和 Adblock DNS 规则。「批量过滤规则」可用通配符、正则、例外及 `$client`、`$ctag`、`$dnstype`、`$dnsrewrite` 等修饰符。手动指定「国内」或「远程」仍会执行过滤。DNS 过滤适用于可按域名区分的广告，无法单独移除与正文共用域名的内容。
+
+已有 AdGuard Home 配置可在「高级设置 → AdGuard Home 迁移」预览并下载报告，预览不会改写运行配置。详见[过滤设置与迁移注意事项](docs/dns-protection.md)和[本机导入命令](docs/running-and-development.md#迁移-adguard-home-配置)。
 
 ## DNS 分流三档怎么选
 
@@ -30,7 +40,7 @@
 ## DNS 出问题，不用翻日志猜
 
 - **查一条请求**：按域名、客户端或上游筛选，查看实际用了哪个上游、用了多久，还是命中了缓存或被规则拦截。
-- **看哪组上游不稳**：控制台可查看查询趋势，以及各上游的延迟和超时次数。
+- **看哪组上游不稳**：控制台可查看查询趋势，以及各上游的延迟和超时次数。概览默认保留 7 天统计，可在「统计保留」设为 1–90 天。卡片、查询分布和排名共用保留周期，统计按小时归档，正常重启后保留。DNS 服务器状态继续显示上游的当前运行情况。
 - **在路由器上管理**：LuCI 管理服务与监听；独立 Web 控制台可编辑上游和分流规则。支持 UDP、TCP、DoT、DoH，以及 DNS 缓存、懒缓存和广告过滤。
 
 ## 界面预览
@@ -45,17 +55,17 @@
 
 ## OpenWrt / iStoreOS 快速安装
 
-> **想用 iStoreOS 网页安装，不想敲命令？** 先看 [iStoreOS 图文教程](docs/guides/istoreos-dns/index.md)：从上传 `.run` 到接入 AdGuard Home，再验证 DNS 分流。下方是通用的 SSH 安装方式。
+> **用 iStoreOS 网页安装？** 可参考 [iStoreOS 图文教程的第二节](docs/guides/istoreos-dns/index.md)，上传 `.run` 后初始化控制台。后续章节介绍已有 AdGuard Home 环境的接法。下方是通用的 SSH 安装方式。
 
 1. 打开 [Releases](https://github.com/lemonzhai/LynxDNS/releases)，下载目标版本的 `lynxdns_版本_all_luci.run` 和 `SHA256SUMS`。从 v1.0.4 起，新版 Release 提供 SHA-256 校验文件，且该版本的发行说明会注明打包架构与实机验证范围。
-2. 在有 `sha256sum` 的电脑上核对文件。上传 `.run` 到路由器后，以 root 通过 SSH 执行安装。以下以 v1.0.4 为例：
+2. 在有 `sha256sum` 的电脑上核对文件。上传 `.run` 到路由器后，以 root 通过 SSH 执行安装。以下以 v1.0.45 为例。
 
    ```sh
    # 校验指定文件；两个文件应位于同一目录
-   grep '  lynxdns_1\.0\.4_all_luci\.run$' SHA256SUMS | sha256sum -c -
+   grep '  lynxdns_1\.0\.45_all_luci\.run$' SHA256SUMS | sha256sum -c -
 
    # 在路由器上执行（替换为实际上传的路径）
-   sh /tmp/lynxdns_1.0.4_all_luci.run
+   sh /tmp/lynxdns_1.0.45_all_luci.run
    ```
 
 3. 登录 LuCI，打开「服务 → LynxDNS」。首次使用时，在服务管理页点击「初始化控制台」，设置独立的管理员密码。已有控制台密码在升级后继续使用。
@@ -64,8 +74,8 @@
 安装前用 `df -h /tmp /etc` 检查空间。多架构包解压会使用 `/tmp`，上传文件后建议仍有至少 200 MiB 可用；覆盖安装还需为 `/etc/lynxdns-backups/` 预留备份空间。安装器需要 LuCI 兼容层、`nixio`、`jsonc`、`curl`、`uci`、`tar`、`gzip`、`sha256sum` 和 `jsonfilter`。常见架构可自动识别；若提示需要手动选择，请查看以下命令的帮助和对应版本的发行说明。MIPS 需要同时确认字节序和浮点 ABI，不能只凭设备型号猜测。
 
 ```sh
-sh /tmp/lynxdns_1.0.4_all_luci.run --help
-sh /tmp/lynxdns_1.0.4_all_luci.run --arch aarch64  # 仅在确认设备架构后使用
+sh /tmp/lynxdns_1.0.45_all_luci.run --help
+sh /tmp/lynxdns_1.0.45_all_luci.run --arch aarch64  # 仅在确认设备架构后使用
 ```
 
 历史版本可从 [Releases](https://github.com/lemonzhai/LynxDNS/releases) 选择对应标签下载；旧版文件名和安装选项以各自发行说明为准。
@@ -77,6 +87,8 @@ sh /tmp/lynxdns_1.0.4_all_luci.run --arch aarch64  # 仅在确认设备架构后
 | DNS | `0.0.0.0:5334`（UDP/TCP） | DNS 客户端或转发器查询 |
 | 内部 API | `127.0.0.1:5335` | 本机管理，不对公网开放 |
 | 独立 Web 控制台 | `127.0.0.1:8088`；OpenWrt 安装器能安全识别管理接口时可绑定到该接口 | 初始化后使用独立密码登录；无可用管理地址时从 LuCI 打开 |
+
+在 LuCI 的「服务 → LynxDNS → 服务管理」可以选择 DNS 接入方式。默认「关闭」，由路由器沿用原来的 DNS 路径。「作为 dnsmasq 的上游」保留 dnsmasq 的本地域名解析。「重定向 LAN 的 53 端口」需要 firewall4，会接管 LAN 的 UDP/TCP 53，启用前应关闭其他插件的 DNS 重定向。三档均可沿用现有 DHCP 地址和网关设置。
 
 初始国内上游为 `223.5.5.5`、`119.29.29.29`，远程上游为 `tls://8.8.8.8:853`，默认解析策略为国内上游。独立控制台若使用 HTTP，仅应在可信管理网访问；不要从公网转发管理端口。
 

@@ -2,6 +2,7 @@ package rules
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/lynxdns/lynxdns-core/internal/storage"
 	"os"
@@ -43,7 +44,11 @@ func (e *Engine) OpenStore(path string) error {
 			return fmt.Errorf("invalid rule sequence")
 		}
 		if err := r.compile(); err != nil {
-			return err
+			if !errors.Is(err, errEmptyMatch) {
+				return err
+			}
+			// Older versions allowed empty prefixed rules that matched every domain.
+			r.Enabled = boolPtr(false)
 		}
 	}
 	e.rules = store.Rules

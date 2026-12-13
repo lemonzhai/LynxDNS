@@ -1,0 +1,258 @@
+#!/bin/sh
+
+# Runtime changes are owned by LynxDNS. The saved setting is the only UCI change.
+runtime=/var/run/lynxdns-dns-access
+core=/etc/lynxdns/lynxdns
+config=/etc/lynxdns/config.yaml
+init=/etc/init.d/lynxdns
+dnsmasq_init=/etc/init.d/dnsmasq
+table=lynxdns_dns_access
+
+error() { printf '%s\n' "$*" >&2; return 1; }
+valid_mode() { case "$1" in off|dnsmasq|redirect) return 0 ;; *) return 1 ;; esac; }
+saved_mode() { uci -q get lynxdns.main.dns_access || printf 'off\n'; }
+active_mode() { cat "$runtime/active" 2>/dev/null || printf 'off\n'; }
+
+dnsmasq_running() { "$dnsmasq_init" running >/dev/null 2>&1; }
+
+reload_dnsmasq() {
+	local attempt previous current
+	previous=$(pidof dnsmasq)
+	"$dnsmasq_init" restart >/dev/null 2>&1 || return 1
+	for attempt in 1 2 3 4 5; do
+		current=$(pidof dnsmasq)
+		if [ -n "$current" ] && [ "$current" != "$previous" ] && dnsmasq_running &&
+			netstat -lnptu 2>/dev/null | awk '
+				$NF ~ /\/dnsmasq$/ && $1 ~ /^udp/ { udp[$4] = 1 }
+				$NF ~ /\/dnsmasq$/ && $1 ~ /^tcp/ { tcp[$4] = 1 }
+				END { for (addr in udp) if (addr in tcp) exit 0; exit 1 }
+			'; then
+			return 0
+		fi
+		sleep 1
+	done
+	return 1
+}
+
+prepare_dnsmasq() {
+	local service dir
+	service=$(ubus call service list '{"name":"dnsmasq"}') || return 1
+	dnsmasq_config=$(printf '%s' "$service" | jsonfilter -e '@.dnsmasq.instances.*.command[2]')
+	case "$dnsmasq_config" in
+		/var/etc/dnsmasq.conf.*) ;;
+		*) return 1 ;;
+	esac
+	[ -f "$dnsmasq_config" ] && dnsmasq_running || return 1
+	dir=$(sed -n 's/^conf-dir=//p' "$dnsmasq_config")
+	case "$dir" in /tmp/dnsmasq*.d) ;; *) return 1 ;; esac
+	case "$dir" in *[!a-zA-Z0-9_./-]*|*/../*) return 1 ;; esac
+	[ -d "$dir" ] || return 1
+	fragment="$dir/lynxdns-dns-access.conf"
+}
+
+conflicting_dns_redirect() {
+	awk '
+		function includes_dns(ports, values, endpoints, count, i) {
+			gsub(/[{},]/, " ", ports)
+			count = split(ports, values, " ")
+			for (i = 1; i <= count; i++) {
+				if (values[i] ~ /^[0-9]+$/ && values[i] + 0 == 53) return 1
+				if (values[i] ~ /^[0-9]+[-:][0-9]+$/) {
+					split(values[i], endpoints, /[-:]/)
+					if (endpoints[1] + 0 <= 53 && endpoints[2] + 0 >= 53) return 1
+				}
+			}
+			return 0
+		}
+		/^table / { owned = ($3 == "lynxdns_dns_access") }
+		!owned && / (dnat|redirect|tproxy)( |$)/ && match($0, / dport (\{[^}]*\}|[^ ]+)/) {
+			if (includes_dns(substr($0, RSTART + 7, RLENGTH - 7))) { print; exit }
+		}
+	'
+}
+
+prepare_redirect() {
+	local settings addr device rules conflict legacy
+	command -v fw4 >/dev/null && nft list table inet fw4 >/dev/null 2>&1 || {
+		error '重定向需要正在运行的 firewall4。'; return 1;
+	}
+	settings=$("$core" -config "$config" -platform-settings get) || return 1
+	addr=$(printf '%s' "$settings" | jsonfilter -e '@.server.listen_addr')
+	port=$(printf '%s' "$settings" | jsonfilter -e '@.server.listen_port')
+	case "$addr" in
+		0.0.0.0|::) ;;
+		*) error '重定向需要 LynxDNS 监听所有地址（0.0.0.0 或 ::）。'; return 1 ;;
+	esac
+	case "$port" in ''|53|*[!0-9]*) error '请选择 53 以外的 LynxDNS 监听端口。'; return 1 ;; esac
+	devices=
+	for device in $(fw4 zone lan); do
+		case "$device" in *[!a-zA-Z0-9_.:+-]*) error '无法识别 LAN 防火墙区域的设备。'; return 1 ;; esac
+		devices="${devices:+$devices, }\"$device\""
+	done
+	[ -n "$devices" ] || { error 'LAN 防火墙区域没有可用设备。'; return 1; }
+	# Let existing destination NAT rules run first, and reject existing port-53 takeovers.
+	rules=$(nft -n list ruleset) || return 1
+	conflict=$(printf '%s\n' "$rules" | conflicting_dns_redirect)
+	for legacy in iptables-save ip6tables-save; do
+		command -v "$legacy" >/dev/null || continue
+		conflict="$conflict$($legacy -t nat 2>/dev/null |
+			sed -E 's/ --dports? ([^ ]+)/ dport {\1}/; s/ -j (DNAT|REDIRECT)( |$)/ redirect /' |
+			conflicting_dns_redirect)"
+	done
+	[ -z "$conflict" ] || { error '已有 DNS 53 端口重定向。请先关闭 AdGuard Home、OpenClash 或其他服务的 DNS 重定向。'; return 1; }
+}
+
+prepare() {
+	[ "$1" = off ] && return 0
+	[ ! -f "$runtime/paused" ] && "$init" running && "$core" -config "$config" -check-health >/dev/null 2>&1 || {
+		error '请先启动 LynxDNS，并确认 DNS 和控制台已就绪。'; return 1;
+	}
+	if [ "$1" = dnsmasq ]; then
+		target=$("$core" -config "$config" -platform-settings dnsmasq-target) || return 1
+		prepare_dnsmasq || { error '需要一个正在运行且使用标准配置目录的 dnsmasq 实例。'; return 1; }
+	else
+		prepare_redirect
+	fi
+}
+
+deactivate() {
+	local path
+	if [ -f "$runtime/fragment" ]; then
+		path=$(cat "$runtime/fragment")
+		: > "$runtime/reload-dnsmasq" || return 1
+		rm -f "$path" || return 1
+		rm -f "$runtime/fragment"
+	fi
+	if [ -f "$runtime/reload-dnsmasq" ]; then
+		if [ "$1" != pause ] || dnsmasq_running; then
+			reload_dnsmasq || { error '无法重新加载原有的 dnsmasq 配置。'; return 1; }
+		fi
+		rm -f "$runtime/reload-dnsmasq"
+	fi
+	if [ -f "$runtime/redirect" ]; then
+		if nft list table inet "$table" >/dev/null 2>&1; then
+			nft delete table inet "$table" || return 1
+		fi
+		rm -f "$runtime/redirect"
+	fi
+	rm -f "$runtime/active" "$runtime/target" "$runtime/config-checksum"
+}
+
+access_target() {
+	case "$1" in
+		dnsmasq) printf '%s %s\n' "$fragment" "$target" ;;
+		redirect) printf '%s %s\n' "$devices" "$port" ;;
+	esac
+}
+
+activate() {
+	case "$1" in
+		off) return 0 ;;
+		dnsmasq)
+			[ ! -e "$fragment" ] || { error 'dnsmasq 配置片段已存在。'; return 1; }
+			printf '%s\n' "$fragment" > "$runtime/fragment" || return 1
+			# This catch-all keeps dnsmasq's more specific local and per-domain rules.
+			printf 'server=/#/%s\n' "$target" > "$runtime/dnsmasq.new" &&
+				mv "$runtime/dnsmasq.new" "$fragment" || return 1
+			if ! dnsmasq --test -C "$dnsmasq_config" >/dev/null 2>&1; then
+				rm -f "$fragment"
+				error 'dnsmasq 配置预检失败。'; return 1
+			fi
+			reload_dnsmasq || { error 'dnsmasq 未能加载 LynxDNS 上游。'; return 1; }
+			;;
+		redirect)
+			: > "$runtime/redirect" || return 1
+			nft -f - <<EOF || return 1
+table inet $table {
+ chain prerouting {
+  type nat hook prerouting priority dstnat + 1; policy accept;
+  iifname { $devices } meta l4proto { tcp, udp } th dport 53 counter redirect to :$port
+ }
+}
+EOF
+			;;
+	esac
+	access_target "$1" > "$runtime/target" &&
+		sha256sum < "$config" > "$runtime/config-checksum" && printf '%s\n' "$1" > "$runtime/active"
+}
+
+installed() {
+	case "$1" in
+		off) [ ! -f "$runtime/fragment" ] && [ ! -f "$runtime/reload-dnsmasq" ] && [ ! -f "$runtime/redirect" ] ;;
+		dnsmasq) [ -f "$(cat "$runtime/fragment" 2>/dev/null)" ] && dnsmasq_running ;;
+		redirect) nft list table inet "$table" >/dev/null 2>&1 ;;
+	esac
+}
+
+set_mode() {
+	local new="$1" previous saved
+	valid_mode "$new" || { error '无效的 DNS 接入方式。'; return 1; }
+	previous=$(active_mode)
+	saved=$(saved_mode)
+	prepare "$new" || return 1
+	if [ "$new" = "$saved" ] && [ "$new" = "$previous" ] && installed "$new"; then return 0; fi
+	if deactivate && activate "$new" && uci set lynxdns.main.dns_access="$new" && uci commit lynxdns; then
+		rm -f "$runtime/error"
+		return 0
+	fi
+	uci -q revert lynxdns.main.dns_access || true
+	if deactivate && prepare "$previous" && activate "$previous"; then
+		error '无法应用 DNS 接入方式，已恢复原来的接入方式。'
+	else
+		error '无法应用 DNS 接入方式，也未能恢复原设置。请检查 dnsmasq 和防火墙。'
+	fi
+}
+
+reconcile() {
+	[ ! -f "$runtime/paused" ] || return 0
+	local desired current
+	desired=$(saved_mode)
+	current=$(active_mode)
+	valid_mode "$desired" || desired=off
+	if [ "$desired" = off ]; then
+		[ "$current" = off ] && installed off || deactivate
+		return
+	fi
+	if [ "$desired" = "$current" ] && "$init" running && installed "$current" &&
+		[ "$(sha256sum < "$config")" = "$(cat "$runtime/config-checksum" 2>/dev/null)" ]; then
+		return 0
+	fi
+	if ! prepare "$desired"; then
+		deactivate
+		return 1
+	fi
+	if [ "$desired" = "$current" ] && installed "$current" &&
+		[ "$(access_target "$desired")" = "$(cat "$runtime/target" 2>/dev/null)" ]; then
+		sha256sum < "$config" > "$runtime/config-checksum"
+		return
+	fi
+	deactivate && activate "$desired" || {
+		deactivate
+		return 1
+	}
+}
+
+umask 077
+mkdir -p "$runtime" || exit 1
+if ! command -v flock >/dev/null; then
+	[ "$(saved_mode)" = off ] && { [ "$1" = pause ] || [ "$1/$2" = set/off ]; } && exit 0
+	error 'DNS 接入设置需要 flock（文件锁工具）。'; exit 1
+fi
+
+case "$1" in
+	set) { flock -x 9 && set_mode "$2"; } 9>"$runtime/lock" ;;
+	resume) { flock -x 9 && rm -f "$runtime/paused"; } 9>"$runtime/lock" ;;
+	pause) { flock -x 9 && touch "$runtime/paused" && deactivate pause; } 9>"$runtime/lock" ;;
+	watch)
+		while :; do
+			{
+				if flock -x 9; then
+					if reconcile 2>"$runtime/error.new"; then rm -f "$runtime/error" "$runtime/error.new"
+					else mv -f "$runtime/error.new" "$runtime/error"; fi
+				fi
+			} 9>"$runtime/lock"
+			sleep 5
+		done
+		;;
+	*) exit 1 ;;
+esac

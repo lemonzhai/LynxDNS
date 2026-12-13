@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func TestPlatformSettingsCanClearHTTPS(t *testing.T) {
 			if after.Web != (config.WebConfig{Addr: "172.16.1.254", Port: 8088}) {
 				t.Fatalf("not configured for LAN HTTP: %+v", after.Web)
 			}
-			if before.Server != after.Server || before.API != after.API {
+			if !reflect.DeepEqual(before.Server, after.Server) || before.API != after.API {
 				t.Fatal("DNS or internal API settings changed")
 			}
 		})
@@ -74,7 +75,7 @@ func TestPlatformSettingsPortChangePreservesListener(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Web != want.Web || got.API != want.API || got.Server != want.Server {
+		if got.Web != want.Web || got.API != want.API || !reflect.DeepEqual(got.Server, want.Server) {
 			t.Fatal("port-only update altered another listener setting")
 		}
 	}

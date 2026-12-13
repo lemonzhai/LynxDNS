@@ -15,7 +15,7 @@ lock_dir=/var/lock/lynxdns-run-installer
 locked=0
 backup_root=/etc/lynxdns-backups
 acl_file=/usr/share/rpcd/acl.d/luci-app-lynxdns.json
-managed='etc/lynxdns etc/config/lynxdns etc/init.d/lynxdns www/luci-static/resources/view/lynxdns www/luci-static/lynxdns.css usr/lib/lua/luci/controller/lynxdns.lua usr/share/rpcd/acl.d/luci-app-lynxdns.json usr/share/luci/menu.d/luci-app-lynxdns.json'
+managed='etc/lynxdns etc/config/lynxdns etc/init.d/lynxdns usr/libexec/lynxdns-dns-access www/luci-static/resources/view/lynxdns www/luci-static/lynxdns.css usr/lib/lua/luci/controller/lynxdns.lua usr/share/rpcd/acl.d/luci-app-lynxdns.json usr/share/luci/menu.d/luci-app-lynxdns.json'
 
 luci_acl_checksum() {
     if [ -f "$acl_file" ]; then sha256sum < "$acl_file"; else echo missing; fi
@@ -105,6 +105,30 @@ wait_running() {
     for attempt in 1 2 3 4 5; do
         if service_running; then return 0; fi
         sleep 1
+    done
+    return 1
+}
+# Loading cached subscriptions and GeoSite precedes the listeners. Allow extra
+# probes only for a running service. A live PID alone never means it is ready.
+wait_healthy() {
+    local attempt
+    attempt=1
+    while [ "$attempt" -le 60 ]; do
+        if service_running; then
+            if "$binary" -config "$cfg" -check-health >/dev/null 2>&1; then
+                if [ "$attempt" -gt 12 ]; then
+                    echo "LynxDNS passed all health checks on attempt $attempt."
+                fi
+                return 0
+            fi
+        elif [ "$attempt" -ge 12 ]; then
+            return 1
+        fi
+        if [ "$attempt" -eq 12 ]; then
+            echo 'LynxDNS is running. Waiting for API, console and DNS readiness...'
+        fi
+        [ "$attempt" -eq 60 ] || sleep 1
+        attempt=$((attempt + 1))
     done
     return 1
 }
@@ -334,6 +358,8 @@ fi
 if [ ! -f /etc/config/lynxdns ]; then cp "$app/root/etc/config/lynxdns" /etc/config/lynxdns; fi
 cp "$app/root/etc/init.d/lynxdns" /etc/init.d/lynxdns
 chmod 755 /etc/init.d/lynxdns
+mkdir -p /usr/libexec
+cp "$app/root/usr/libexec/lynxdns-dns-access" /usr/libexec/lynxdns-dns-access
 for pair in 'htdocs/luci-static/resources/view/lynxdns:www/luci-static/resources/view/lynxdns' 'htdocs/luci-static/lynxdns.css:www/luci-static/lynxdns.css' 'luasrc/controller/lynxdns.lua:usr/lib/lua/luci/controller/lynxdns.lua' 'root/usr/share/rpcd/acl.d/luci-app-lynxdns.json:usr/share/rpcd/acl.d/luci-app-lynxdns.json' 'root/usr/share/luci/menu.d/luci-app-lynxdns.json:usr/share/luci/menu.d/luci-app-lynxdns.json'; do
     src=${pair%%:*}; dst=${pair#*:}
     mkdir -p "$(dirname "/$dst")"
@@ -358,12 +384,7 @@ uci commit lynxdns
 if [ "$boot" = 1 ]; then /etc/init.d/lynxdns enable; fi
 if [ "$launch" = 1 ]; then
     /etc/init.d/lynxdns start
-    ready=0
-    for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-        if service_running && "$binary" -config "$cfg" -check-health >/dev/null 2>&1; then ready=1; break; fi
-        sleep 1
-    done
-    [ "$ready" = 1 ] || { echo 'The new service did not pass API, console and DNS checks.' >&2; exit 1; }
+    wait_healthy || { echo 'The new service did not pass API, console and DNS checks.' >&2; exit 1; }
 else
     echo 'Service was stopped before installation and remains stopped.'
 fi
